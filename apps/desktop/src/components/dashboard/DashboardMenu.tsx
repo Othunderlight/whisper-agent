@@ -1,4 +1,5 @@
 import {
+  AutoFixHighOutlined,
   ChatBubbleOutline,
   ClassOutlined,
   HelpOutline,
@@ -92,6 +93,11 @@ export const DashboardMenu = ({ onChoose }: DashboardMenuProps) => {
         label: <FormattedMessage defaultMessage="Styles" />,
         path: "/dashboard/styling",
         icon: <PaletteOutlined />,
+      },
+      {
+        label: <FormattedMessage defaultMessage="Background Remover" />,
+        path: "/dashboard/background-remover",
+        icon: <AutoFixHighOutlined />,
       },
     ];
   }, [activeDashboard, assistantModeEnabled]);

@@ -34,6 +34,12 @@
         },
         {
           "path": "$APPLOG/**"
+        },
+        {
+          "path": "$APPDATA/background-remover"
+        },
+        {
+          "path": "$APPDATA/background-remover/**"
         }
       ]
     },

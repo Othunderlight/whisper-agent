@@ -75,6 +75,7 @@ function composeUniversalMacSidecars() {
   const sidecars = [
     "rust-transcription-cpu",
     "rust-transcription-gpu",
+    "rust-background-remover",
   ];
 
   for (const sidecarName of sidecars) {

@@ -29,7 +29,7 @@ import { getLocalTranscriptionSidecarManager } from "../sidecars";
 import {
   getTranscriptionSidecarDeviceId,
   isGpuPreferredTranscriptionDevice,
-  type LocalWhisperModel,
+  type LocalTranscriptionModel,
   normalizeLocalWhisperModel,
 } from "../utils/local-transcription.utils";
 import { getLogger } from "../utils/log.utils";
@@ -44,7 +44,7 @@ import {
 import { BaseRepo } from "./base.repo";
 
 type TranscriptionOptionsPayload = {
-  model: LocalWhisperModel;
+  model: LocalTranscriptionModel;
   preferGpu: boolean;
   deviceId?: string;
 };

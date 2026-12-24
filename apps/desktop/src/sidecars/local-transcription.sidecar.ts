@@ -1,12 +1,18 @@
 import { appDataDir, join } from "@tauri-apps/api/path";
 import {
-  LOCAL_WHISPER_MODELS,
-  type LocalWhisperModel,
+  LOCAL_TRANSCRIPTION_MODELS,
+  type LocalTranscriptionModel,
 } from "../utils/local-transcription.utils";
 import { getLogger } from "../utils/log.utils";
 import type { ShellChildProcess } from "../utils/tauri-shell.utils";
 import { BaseSidecar, type SidecarRuntime } from "./base.sidecar";
-import { fetchWithTimeout, sleep, toErrorMessage } from "./sidecar.utils";
+import {
+  SidecarRequestError,
+  isSidecarRetriableError,
+  requestSidecarJson,
+  sleep,
+  toErrorMessage,
+} from "./sidecar.utils";
 
 type SidecarMode = "cpu" | "gpu";
 
@@ -16,7 +22,7 @@ type SidecarHealthResponse = {
 };
 
 type SidecarModelStatusResponse = {
-  model: LocalWhisperModel;
+  model: LocalTranscriptionModel;
   downloaded: boolean;
   valid: boolean;
   fileBytes: number | null;
@@ -25,7 +31,7 @@ type SidecarModelStatusResponse = {
 
 type SidecarDownloadSnapshot = {
   jobId: string;
-  model: LocalWhisperModel;
+  model: LocalTranscriptionModel;
   status: "pending" | "running" | "completed" | "failed";
   bytesDownloaded: number;
   totalBytes: number | null;
@@ -35,7 +41,7 @@ type SidecarDownloadSnapshot = {
 
 type SidecarTranscriptionResponse = {
   text: string;
-  model: LocalWhisperModel;
+  model: LocalTranscriptionModel;
   inferenceDevice: string;
   durationMs: number;
 };
@@ -69,7 +75,7 @@ export type LocalSidecarDevice = SidecarDeviceResponse & {
 };
 
 export type LocalSidecarTranscribeInput = {
-  model: LocalWhisperModel;
+  model: LocalTranscriptionModel;
   samples: number[] | Float32Array;
   sampleRate: number;
   language?: string;
@@ -85,7 +91,7 @@ export type LocalSidecarStreamingSessionInput = Omit<
 
 export type LocalSidecarTranscribeOutput = {
   text: string;
-  model: LocalWhisperModel;
+  model: LocalTranscriptionModel;
   inferenceDevice: string;
   durationMs: number;
   mode: SidecarMode;
@@ -106,18 +112,6 @@ const MODEL_DOWNLOAD_TIMEOUT_MS = 45 * 60 * 1_000;
 const MODEL_DOWNLOAD_POLL_INTERVAL_MS = 500;
 const SIDECAR_UPLOAD_CHUNK_SAMPLE_COUNT = 16_000;
 const SIDECAR_IDLE_DISPOSE_MS = 60_000;
-
-export class SidecarRequestError extends Error {
-  status?: number;
-  code?: string;
-
-  constructor(message: string, status?: number, code?: string) {
-    super(message);
-    this.name = "SidecarRequestError";
-    this.status = status;
-    this.code = code;
-  }
-}
 
 export class LocalTranscriptionSidecar extends BaseSidecar {
   readonly mode: SidecarMode;
@@ -186,7 +180,7 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
   // --- Public API ---
 
   async getModelStatus(
-    model: LocalWhisperModel,
+    model: LocalTranscriptionModel,
     validate = true,
   ): Promise<LocalSidecarModelStatus> {
     return await this.requestJson<SidecarModelStatusResponse>(
@@ -195,9 +189,9 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
   }
 
   async listModelStatuses(
-    models: LocalWhisperModel[] = LOCAL_WHISPER_MODELS,
+    models: LocalTranscriptionModel[] = LOCAL_TRANSCRIPTION_MODELS,
     validate = true,
-  ): Promise<Record<LocalWhisperModel, LocalSidecarModelStatus>> {
+  ): Promise<Record<LocalTranscriptionModel, LocalSidecarModelStatus>> {
     const statuses = await Promise.all(
       models.map(async (model) => {
         const status = await this.getModelStatus(model, validate);
@@ -205,7 +199,7 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
       }),
     );
 
-    const map = {} as Record<LocalWhisperModel, LocalSidecarModelStatus>;
+    const map = {} as Record<LocalTranscriptionModel, LocalSidecarModelStatus>;
     for (const [model, status] of statuses) {
       map[model] = status;
     }
@@ -227,7 +221,7 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
   }
 
   async downloadModel(
-    model: LocalWhisperModel,
+    model: LocalTranscriptionModel,
     onProgress?: (snapshot: LocalSidecarDownloadSnapshot) => void,
   ): Promise<LocalSidecarModelStatus> {
     await this.downloadModelInternal(model, onProgress);
@@ -245,7 +239,7 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
   }
 
   async deleteModel(
-    model: LocalWhisperModel,
+    model: LocalTranscriptionModel,
   ): Promise<LocalSidecarModelStatus> {
     const status = await this.requestJson<SidecarModelStatusResponse>(
       `/v1/models/${model}`,
@@ -406,7 +400,7 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
     };
   }
 
-  invalidateModelReadiness(model: LocalWhisperModel): void {
+  invalidateModelReadiness(model: LocalTranscriptionModel): void {
     this.readyModels.delete(model);
   }
 
@@ -439,7 +433,7 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
   }
 
   private toSessionConfigPayload(input: LocalSidecarStreamingSessionInput): {
-    model: LocalWhisperModel;
+    model: LocalTranscriptionModel;
     sampleRate: number;
     language?: string;
     initialPrompt?: string;
@@ -472,7 +466,7 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
     return Float32Array.from(samples);
   }
 
-  private async ensureModelReady(model: LocalWhisperModel): Promise<void> {
+  private async ensureModelReady(model: LocalTranscriptionModel): Promise<void> {
     const existing = this.readyModels.get(model);
     if (existing) {
       return await existing;
@@ -490,7 +484,7 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
   }
 
   private async ensureModelReadyInternal(
-    model: LocalWhisperModel,
+    model: LocalTranscriptionModel,
   ): Promise<void> {
     const currentStatus = await this.getModelStatus(model, true);
 
@@ -510,12 +504,12 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
     this.markModelReady(model);
   }
 
-  private markModelReady(model: LocalWhisperModel): void {
+  private markModelReady(model: LocalTranscriptionModel): void {
     this.readyModels.set(model, Promise.resolve());
   }
 
   private async downloadModelInternal(
-    model: LocalWhisperModel,
+    model: LocalTranscriptionModel,
     onProgress?: (snapshot: LocalSidecarDownloadSnapshot) => void,
   ): Promise<void> {
     const job = await this.requestJson<SidecarDownloadSnapshot>(
@@ -592,17 +586,23 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
     for (let attempt = 1; attempt <= retries; attempt += 1) {
       const runtime = await this.ensureStarted();
       try {
-        const result = await this.requestJsonByUrl<T>(runtime.baseUrl, path, {
+        const result = await requestSidecarJson<T>(
+          runtime.baseUrl,
+          path,
           init,
-          timeoutMs,
-          retries: 1,
-        });
+          {
+            timeoutMs,
+            retries: 1,
+            retryDelayMs: SIDECAR_REQUEST_RETRY_DELAY_MS,
+          },
+        );
         this.markActivity();
         return result;
       } catch (error) {
         lastError = error;
-        const isTransport = this.isTransportError(error);
-        const isRetriable = this.isRetriableError(error);
+        const isTransport =
+          error instanceof SidecarRequestError && error.status === undefined;
+        const isRetriable = isSidecarRetriableError(error);
 
         getLogger().warning(
           `[${this.config.logPrefix}] request failed for ${path} (attempt ${attempt}/${retries}, transport=${isTransport}, retriable=${isRetriable}): ${String(error)}`,
@@ -627,85 +627,6 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
     throw lastError instanceof Error
       ? lastError
       : new Error(`Request failed for ${this.mode} sidecar at ${path}`);
-  }
-
-  private async requestJsonByUrl<T>(
-    baseUrl: string,
-    path: string,
-    options?: {
-      init?: RequestInit;
-      timeoutMs?: number;
-      retries?: number;
-    },
-  ): Promise<T> {
-    const retries = options?.retries ?? SIDECAR_REQUEST_RETRIES;
-    const timeoutMs = options?.timeoutMs ?? SIDECAR_REQUEST_TIMEOUT_MS;
-    const init = options?.init;
-    let lastError: unknown = null;
-
-    for (let attempt = 1; attempt <= retries; attempt += 1) {
-      try {
-        const url = `${baseUrl}${path}`;
-        const response = await fetchWithTimeout(url, init, timeoutMs);
-
-        if (!response.ok) {
-          throw await this.buildHttpError(response);
-        }
-
-        return (await response.json()) as T;
-      } catch (error) {
-        lastError = error;
-        if (attempt < retries && this.isRetriableError(error)) {
-          await sleep(SIDECAR_REQUEST_RETRY_DELAY_MS * attempt);
-          continue;
-        }
-        throw error;
-      }
-    }
-
-    throw lastError instanceof Error
-      ? lastError
-      : new Error(`Request failed for ${path}`);
-  }
-
-  private async buildHttpError(
-    response: Response,
-  ): Promise<SidecarRequestError> {
-    const status = response.status;
-    const fallbackMessage = `Sidecar request failed (${status})`;
-
-    try {
-      const payload = (await response.json()) as {
-        error?: { code?: string; message?: string };
-      };
-
-      const code = payload.error?.code;
-      const message = payload.error?.message || fallbackMessage;
-      return new SidecarRequestError(message, status, code);
-    } catch {
-      const text = await response.text().catch(() => "");
-      return new SidecarRequestError(
-        text.trim() || fallbackMessage,
-        status,
-        undefined,
-      );
-    }
-  }
-
-  private isRetriableError(error: unknown): boolean {
-    if (!(error instanceof SidecarRequestError)) {
-      return false;
-    }
-
-    if (error.status === undefined) {
-      return true;
-    }
-
-    return error.status >= 500;
-  }
-
-  private isTransportError(error: unknown): boolean {
-    return error instanceof SidecarRequestError && error.status === undefined;
   }
 
   private async resolveModelsDir(): Promise<string> {

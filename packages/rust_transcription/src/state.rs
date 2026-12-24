@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use crate::config::SidecarConfig;
 use crate::downloads::DownloadRegistry;
-use crate::models::WhisperModel;
+use crate::models::LocalModel;
 use crate::streaming_sessions::TranscriptionSessionRegistry;
 use crate::transcription::TranscriptionEngine;
 
@@ -31,7 +31,14 @@ impl AppState {
         })
     }
 
-    pub fn model_path(&self, model: WhisperModel) -> PathBuf {
-        self.config.models_dir.join(model.filename())
+    pub fn model_dir(&self, model: LocalModel) -> PathBuf {
+        match model.subdir() {
+            Some(subdir) => self.config.models_dir.join(subdir),
+            None => self.config.models_dir.clone(),
+        }
+    }
+
+    pub fn model_path(&self, model: LocalModel) -> PathBuf {
+        self.model_dir(model).join(model.primary_filename())
     }
 }

@@ -31,6 +31,10 @@ import { OverlayPhase } from "../types/overlay.types";
 import { PermissionMap } from "../types/permission.types";
 
 import { AgentRunState } from "./agent.state";
+import {
+  INITIAL_BACKGROUND_REMOVER_STATE,
+  type BackgroundRemoverState,
+} from "./background-remover.state";
 import { ChatState, INITIAL_CHAT_STATE } from "./chat.state";
 import { DictionaryState, INITIAL_DICTIONARY_STATE } from "./dictionary.state";
 import { FocusState, INITIAL_FOCUS_STATE } from "./focus.state";
@@ -126,6 +130,7 @@ export type AppState = {
   oidcProviders: OidcProvider[];
 
   local: LocalState;
+  backgroundRemover: BackgroundRemoverState;
   onboarding: OnboardingState;
   transcriptions: TranscriptionsState;
   focus: FocusState;
@@ -208,6 +213,7 @@ export const INITIAL_APP_STATE: AppState = {
   pillConversationId: null,
   assistantInputMode: "voice",
   local: INITIAL_LOCAL_STATE,
+  backgroundRemover: INITIAL_BACKGROUND_REMOVER_STATE,
   chat: INITIAL_CHAT_STATE,
   onboarding: INITIAL_ONBOARDING_STATE,
   transcriptions: INITIAL_TRANSCRIPTIONS_STATE,

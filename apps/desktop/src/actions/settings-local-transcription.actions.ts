@@ -12,8 +12,8 @@ import {
 } from "../sidecars";
 import {
   isGpuPreferredTranscriptionDevice,
-  LOCAL_WHISPER_MODELS,
-  type LocalWhisperModel,
+  LOCAL_TRANSCRIPTION_MODELS,
+  type LocalTranscriptionModel,
   normalizeTranscriptionDevice,
 } from "../utils/local-transcription.utils";
 import { getEffectiveTranscriptionMode } from "../utils/user.utils";
@@ -110,7 +110,7 @@ export const refreshLocalTranscriptionModelStatuses = async ({
     const statuses = await sidecarManager.listModelStatuses({
       preferGpu,
       validate: true,
-      models: LOCAL_WHISPER_MODELS,
+      models: LOCAL_TRANSCRIPTION_MODELS,
     });
 
     produceAppState((draft) => {
@@ -139,7 +139,7 @@ export const refreshLocalTranscriptionModelStatuses = async ({
 };
 
 export const downloadLocalTranscriptionModel = async (
-  model: LocalWhisperModel,
+  model: LocalTranscriptionModel,
 ): Promise<void> => {
   const state = getAppState();
   if (getEffectiveTranscriptionMode(state) !== "local") {
@@ -180,7 +180,7 @@ export const downloadLocalTranscriptionModel = async (
 };
 
 export const deleteLocalTranscriptionModel = async (
-  model: LocalWhisperModel,
+  model: LocalTranscriptionModel,
 ): Promise<LocalTranscriptionModelStatusMap | null> => {
   const state = getAppState();
   if (getEffectiveTranscriptionMode(state) !== "local") {

@@ -9,7 +9,21 @@ export type LocalWhisperModel =
   | "turbo"
   | "hindi2hinglish";
 
-export const DEFAULT_LOCAL_WHISPER_MODEL: LocalWhisperModel = "tiny";
+export type LocalTinyAsrModel =
+  | "tinyasr-en-ru-uk"
+  | "tinyasr-en-es-it-pt"
+  | "tinyasr-uz"
+  | "tinyasr-en-fa"
+  | "tinyasr-en-km"
+  | "tinyasr-ar"
+  | "tinyasr-id-ms"
+  | "tinyasr-fr-de"
+  | "tinyasr-zh"
+  | "tinyasr-tr-az"
+  | "tinyasr-hi-mr-ur";
+
+export type LocalTranscriptionModel = LocalWhisperModel | LocalTinyAsrModel;
+
 export const LOCAL_WHISPER_MODELS: LocalWhisperModel[] = [
   "tiny",
   "base",
@@ -20,9 +34,34 @@ export const LOCAL_WHISPER_MODELS: LocalWhisperModel[] = [
   "hindi2hinglish",
 ];
 
+export const LOCAL_TINYASR_MODELS: LocalTinyAsrModel[] = [
+  "tinyasr-en-ru-uk",
+  "tinyasr-en-es-it-pt",
+  "tinyasr-uz",
+  "tinyasr-en-fa",
+  "tinyasr-en-km",
+  "tinyasr-ar",
+  "tinyasr-id-ms",
+  "tinyasr-fr-de",
+  "tinyasr-zh",
+  "tinyasr-tr-az",
+  "tinyasr-hi-mr-ur",
+];
+
+export const LOCAL_TRANSCRIPTION_MODELS: LocalTranscriptionModel[] = [
+  ...LOCAL_WHISPER_MODELS,
+  ...LOCAL_TINYASR_MODELS,
+];
+
+export const DEFAULT_LOCAL_WHISPER_MODEL: LocalTranscriptionModel = "tiny";
+
+export const isTinyAsrModel = (
+  model: LocalTranscriptionModel,
+): model is LocalTinyAsrModel => model.startsWith("tinyasr-");
+
 export const normalizeLocalWhisperModel = (
   value: string | null | undefined,
-): LocalWhisperModel => {
+): LocalTranscriptionModel => {
   const normalized = value?.trim().toLowerCase();
 
   if (normalized === "tiny" || normalized === "tiny.en") {
@@ -61,6 +100,13 @@ export const normalizeLocalWhisperModel = (
     normalized === "whisper-hindi2hinglish-apex"
   ) {
     return "hindi2hinglish";
+  }
+
+  if (
+    normalized &&
+    (LOCAL_TINYASR_MODELS as string[]).includes(normalized)
+  ) {
+    return normalized as LocalTinyAsrModel;
   }
 
   return DEFAULT_LOCAL_WHISPER_MODEL;

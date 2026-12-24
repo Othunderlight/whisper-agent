@@ -1,7 +1,14 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+} from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -21,6 +28,16 @@ const rustTargetDir = cargoTargetDirOverride
     : resolve(repoRoot, cargoTargetDirOverride)
   : join(repoRoot, "packages", "rust_transcription", "target");
 const tauriBinariesDir = join(desktopDir, "src-tauri", "binaries");
+const tauriResourcesDir = join(desktopDir, "src-tauri", "resources");
+const backgroundRemoverManifestPath = join(
+  repoRoot,
+  "packages",
+  "rust_background_remover",
+  "Cargo.toml",
+);
+const backgroundRemoverTargetDir = cargoTargetDirOverride
+  ? rustTargetDir
+  : join(repoRoot, "packages", "rust_background_remover", "target");
 
 const buildTarget =
   process.env.CARGO_BUILD_TARGET?.trim() ||
@@ -273,6 +290,9 @@ function resolveGpuBuildState(target) {
   };
 }
 
+// --- Background remover sidecar (GPU-only WebGPU) ---
+buildBackgroundRemoverSidecar();
+
 // --- Native pill overlays (platform-specific) ---
 // macOS pill is linked directly as a Rust library dependency (no sidecar needed).
 // Linux GTK pill and Windows pill are built as separate binaries.
@@ -283,13 +303,106 @@ if (isWindowsTarget(targetTriple)) {
   buildNativePill("rust_windows_pill", "ryoiki-tenkai-windows-pill");
 }
 
-function buildNativePill(packageDir, binaryName) {
-  const pillManifestPath = join(
-    repoRoot,
-    "packages",
-    packageDir,
-    "Cargo.toml",
+function buildBackgroundRemoverSidecar() {
+  if (!existsSync(backgroundRemoverManifestPath)) {
+    fail(`Missing sidecar manifest at ${backgroundRemoverManifestPath}`);
+  }
+
+  if (!supportsBackgroundRemoverTarget(targetTriple)) {
+    fail(
+      `rust-background-remover does not support target ${targetTriple} (requires aarch64-apple-darwin, x86_64-pc-windows-msvc, or x86_64-unknown-linux-gnu)`,
+    );
+  }
+
+  const cargoArgs = [
+    "build",
+    "--manifest-path",
+    backgroundRemoverManifestPath,
+    "--bin",
+    "rust-background-remover",
+  ];
+  if (buildTarget) {
+    cargoArgs.push("--target", buildTarget);
+  }
+  if (buildProfile === "release") {
+    cargoArgs.push("--release");
+  }
+  run("cargo", cargoArgs, repoRoot);
+
+  const profileDir = join(
+    backgroundRemoverTargetDir,
+    ...(buildTarget ? [buildTarget] : []),
+    buildProfile,
   );
+  const sourceBinaryPath = join(
+    profileDir,
+    `rust-background-remover${executableSuffix}`,
+  );
+  if (!existsSync(sourceBinaryPath)) {
+    fail(`Expected sidecar binary was not produced: ${sourceBinaryPath}`);
+  }
+
+  const destinationBinaryPath = join(
+    tauriBinariesDir,
+    `rust-background-remover-${targetTriple}${executableSuffix}`,
+  );
+  copyFileSync(sourceBinaryPath, destinationBinaryPath);
+  if (!isWindowsTarget(targetTriple)) {
+    chmodSync(destinationBinaryPath, 0o755);
+  }
+  console.log(
+    `[sidecar] Prepared rust-background-remover for ${targetTriple}: ${destinationBinaryPath}`,
+  );
+
+  copyWebGpuDawnLibrary(profileDir);
+}
+
+function supportsBackgroundRemoverTarget(target) {
+  return (
+    target === "aarch64-apple-darwin" ||
+    target === "x86_64-pc-windows-msvc" ||
+    target === "x86_64-unknown-linux-gnu"
+  );
+}
+
+function copyWebGpuDawnLibrary(profileDir) {
+  if (!existsSync(profileDir)) {
+    fail(`Background remover build directory not found: ${profileDir}`);
+  }
+
+  const candidates = readdirSync(profileDir)
+    .filter((name) => {
+      const lower = name.toLowerCase();
+      const isSharedLibrary =
+        lower.endsWith(".so") ||
+        lower.endsWith(".dylib") ||
+        lower.endsWith(".dll");
+      return (
+        isSharedLibrary && (lower.includes("webgpu") || lower.includes("dawn"))
+      );
+    })
+    .sort();
+
+  if (candidates.length === 0) {
+    fail(
+      `No Dawn WebGPU shared library found in ${profileDir}; expected a libwebgpu_dawn library`,
+    );
+  }
+
+  const sourceName = candidates[0];
+  const sourcePath = realpathSync(join(profileDir, sourceName));
+  const destinationDir = join(tauriResourcesDir, "webgpu");
+  mkdirSync(destinationDir, { recursive: true });
+  const destinationPath = join(destinationDir, sourceName);
+  copyFileSync(sourcePath, destinationPath);
+  if (!isWindowsTarget(targetTriple)) {
+    chmodSync(destinationPath, 0o755);
+  }
+  console.log(`[sidecar] Bundled Dawn WebGPU library: ${destinationPath}`);
+}
+
+function buildNativePill(packageDir, binaryName) {
+  const pillManifestPath = join(repoRoot, "packages", packageDir, "Cargo.toml");
 
   if (!existsSync(pillManifestPath)) {
     console.warn(`[sidecar] ${binaryName} manifest not found, skipping`);

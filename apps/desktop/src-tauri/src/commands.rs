@@ -1589,6 +1589,143 @@ pub fn sidecar_kill(app: AppHandle, pid: u32) -> Result<(), String> {
     crate::system::sidecar_process::kill(&app, pid)
 }
 
+const BACKGROUND_REMOVER_OUTPUT_DIR: &str = "background-remover";
+
+fn background_remover_output_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let mut dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| format!("Failed to resolve app data directory: {err}"))?;
+    dir.push(BACKGROUND_REMOVER_OUTPUT_DIR);
+    Ok(dir)
+}
+
+fn path_to_string(path: &std::path::Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+#[tauri::command]
+pub async fn background_remover_pick_image() -> Result<Option<String>, String> {
+    let file = rfd::AsyncFileDialog::new()
+        .add_filter(
+            "Images",
+            &["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif"],
+        )
+        .pick_file()
+        .await;
+    Ok(file.map(|handle| path_to_string(handle.path())))
+}
+
+#[tauri::command]
+pub async fn background_remover_pick_video() -> Result<Option<String>, String> {
+    let file = rfd::AsyncFileDialog::new()
+        .add_filter(
+            "Videos",
+            &["mp4", "mov", "mkv", "webm", "avi", "m4v", "mpg", "mpeg", "ts", "mts", "m2ts"],
+        )
+        .pick_file()
+        .await;
+    Ok(file.map(|handle| path_to_string(handle.path())))
+}
+
+#[tauri::command]
+pub async fn background_remover_create_output(app: AppHandle, kind: String) -> Result<String, String> {
+    let extension = match kind.as_str() {
+        "image" => "png",
+        "video" => "mp4",
+        other => {
+            return Err(format!(
+                "Unsupported background remover output kind: {other}"
+            ))
+        }
+    };
+
+    let dir = background_remover_output_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir)
+                .map_err(|err| format!("Failed to clear previous output directory: {err}"))?;
+        }
+        std::fs::create_dir_all(&dir)
+            .map_err(|err| format!("Failed to create output directory: {err}"))?;
+        let filename = format!(
+            "background-remover-{}.{extension}",
+            chrono::Local::now().format("%Y%m%d-%H%M%S%.3f")
+        );
+        Ok::<String, String>(path_to_string(&dir.join(filename)))
+    })
+    .await
+    .map_err(|err| format!("Failed to prepare background remover output: {err}"))?
+}
+
+#[tauri::command]
+pub async fn background_remover_clear_outputs(app: AppHandle) -> Result<(), String> {
+    let dir = background_remover_output_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(format!("Failed to clear background remover outputs: {err}")),
+        }
+    })
+    .await
+    .map_err(|err| format!("Failed to clear background remover outputs: {err}"))?
+}
+
+#[tauri::command]
+pub async fn background_remover_save_output(
+    app: AppHandle,
+    source_path: String,
+    suggested_name: String,
+) -> Result<Option<String>, String> {
+    let source = PathBuf::from(&source_path);
+    let root = background_remover_output_dir(&app)?;
+    if !source.starts_with(&root) {
+        return Err("Refusing to save a file outside the background remover output directory".to_string());
+    }
+    if !source.is_file() {
+        return Err(format!("Background remover output file not found: {source_path}"));
+    }
+
+    let extension = source
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("png")
+        .to_string();
+    let filter_name = if extension.eq_ignore_ascii_case("mp4") {
+        "MP4 Video"
+    } else {
+        "PNG Image"
+    };
+    let file_name = if suggested_name.trim().is_empty() {
+        source
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("background-removed")
+            .to_string()
+    } else {
+        suggested_name
+    };
+
+    let file = rfd::AsyncFileDialog::new()
+        .set_file_name(file_name)
+        .add_filter(filter_name, &[extension.as_str()])
+        .save_file()
+        .await;
+    let Some(handle) = file else {
+        return Ok(None);
+    };
+    let destination = handle.path().to_path_buf();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::copy(&source, &destination)
+            .map_err(|err| format!("Failed to save background remover output: {err}"))?;
+        Ok::<Option<String>, String>(Some(path_to_string(&destination)))
+    })
+    .await
+    .map_err(|err| format!("Failed to save background remover output: {err}"))?
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn copy_to_clipboard(text: String) -> Result<(), String> {

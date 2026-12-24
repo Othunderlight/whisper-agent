@@ -1,12 +1,11 @@
 import {
   supportsGpuTranscriptionDevice,
-  type LocalWhisperModel,
-  LOCAL_WHISPER_MODELS,
+  type LocalTranscriptionModel,
+  LOCAL_TRANSCRIPTION_MODELS,
 } from "../utils/local-transcription.utils";
 import { getLogger } from "../utils/log.utils";
 import {
   LocalTranscriptionSidecar,
-  SidecarRequestError,
   type LocalSidecarDevice,
   type LocalSidecarDownloadSnapshot,
   type LocalSidecarModelStatus,
@@ -15,8 +14,17 @@ import {
   type LocalSidecarTranscribeInput,
   type LocalSidecarTranscribeOutput,
 } from "./local-transcription.sidecar";
-import { toErrorMessage } from "./sidecar.utils";
+import { SidecarRequestError, toErrorMessage } from "./sidecar.utils";
 
+export {
+  getBackgroundRemoverSidecar,
+  type BackgroundRemoverDownloadSnapshot,
+  type BackgroundRemoverJobInput,
+  type BackgroundRemoverJobKind,
+  type BackgroundRemoverJobSnapshot,
+  type BackgroundRemoverJobStatus,
+  type BackgroundRemoverModelStatus,
+} from "./background-remover.sidecar";
 export type {
   LocalSidecarDevice,
   LocalSidecarDownloadSnapshot,
@@ -53,12 +61,12 @@ class LocalTranscriptionSidecarFacade {
   async listModelStatuses({
     preferGpu,
     validate = true,
-    models = LOCAL_WHISPER_MODELS,
+    models = LOCAL_TRANSCRIPTION_MODELS,
   }: {
     preferGpu: boolean;
     validate?: boolean;
-    models?: LocalWhisperModel[];
-  }): Promise<Record<LocalWhisperModel, LocalSidecarModelStatus>> {
+    models?: LocalTranscriptionModel[];
+  }): Promise<Record<LocalTranscriptionModel, LocalSidecarModelStatus>> {
     const sidecar = await this.resolveRuntime(preferGpu);
     return await sidecar.listModelStatuses(models, validate);
   }
@@ -68,7 +76,7 @@ class LocalTranscriptionSidecarFacade {
     preferGpu,
     validate = true,
   }: {
-    model: LocalWhisperModel;
+    model: LocalTranscriptionModel;
     preferGpu: boolean;
     validate?: boolean;
   }): Promise<LocalSidecarModelStatus> {
@@ -81,7 +89,7 @@ class LocalTranscriptionSidecarFacade {
     preferGpu,
     onProgress,
   }: {
-    model: LocalWhisperModel;
+    model: LocalTranscriptionModel;
     preferGpu: boolean;
     onProgress?: (snapshot: LocalSidecarDownloadSnapshot) => void;
   }): Promise<LocalSidecarModelStatus> {
@@ -93,7 +101,7 @@ class LocalTranscriptionSidecarFacade {
     model,
     preferGpu,
   }: {
-    model: LocalWhisperModel;
+    model: LocalTranscriptionModel;
     preferGpu: boolean;
   }): Promise<LocalSidecarModelStatus> {
     const sidecar = await this.resolveRuntime(preferGpu);

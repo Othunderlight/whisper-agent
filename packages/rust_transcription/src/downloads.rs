@@ -2,13 +2,14 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use flate2::write::GzDecoder;
 use futures_util::StreamExt;
 use serde::Serialize;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-use crate::models::WhisperModel;
+use crate::models::LocalModel;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -23,7 +24,7 @@ pub enum DownloadJobStatus {
 #[serde(rename_all = "camelCase")]
 pub struct DownloadJobSnapshot {
     pub job_id: Uuid,
-    pub model: WhisperModel,
+    pub model: LocalModel,
     pub status: DownloadJobStatus,
     pub bytes_downloaded: u64,
     pub total_bytes: Option<u64>,
@@ -33,7 +34,7 @@ pub struct DownloadJobSnapshot {
 
 #[derive(Debug, Clone)]
 struct DownloadJobRecord {
-    model: WhisperModel,
+    model: LocalModel,
     status: DownloadJobStatus,
     bytes_downloaded: u64,
     total_bytes: Option<u64>,
@@ -43,7 +44,7 @@ struct DownloadJobRecord {
 #[derive(Default)]
 struct DownloadStore {
     jobs: HashMap<Uuid, DownloadJobRecord>,
-    active_by_model: HashMap<WhisperModel, Uuid>,
+    active_by_model: HashMap<LocalModel, Uuid>,
 }
 
 #[derive(Clone, Default)]
@@ -51,15 +52,21 @@ pub struct DownloadRegistry {
     inner: Arc<Mutex<DownloadStore>>,
 }
 
+#[derive(Debug, Clone)]
+pub struct DownloadTarget {
+    pub destination: PathBuf,
+    pub url: String,
+    pub gzip: bool,
+}
+
 impl DownloadRegistry {
     pub async fn start_or_get_active(
         &self,
-        model: WhisperModel,
-        download_url: String,
-        destination: PathBuf,
+        model: LocalModel,
+        targets: Vec<DownloadTarget>,
         client: reqwest::Client,
     ) -> Result<DownloadJobSnapshot, String> {
-        if let Some(existing_size) = existing_model_file_size(&destination).await {
+        if let Some(existing_size) = existing_model_files_size(&targets).await {
             let job_id = Uuid::new_v4();
             let mut store = self.inner.lock().await;
             store.jobs.insert(
@@ -111,7 +118,7 @@ impl DownloadRegistry {
         let registry = self.clone();
         tokio::spawn(async move {
             if let Err(err) = registry
-                .run_download_job(job_id, model, download_url, destination, client)
+                .run_download_job(job_id, model, targets, client)
                 .await
             {
                 let _ = registry.mark_failed(job_id, model, err).await;
@@ -121,7 +128,7 @@ impl DownloadRegistry {
         Ok(snapshot)
     }
 
-    pub async fn get_job(&self, model: WhisperModel, job_id: Uuid) -> Option<DownloadJobSnapshot> {
+    pub async fn get_job(&self, model: LocalModel, job_id: Uuid) -> Option<DownloadJobSnapshot> {
         let store = self.inner.lock().await;
         let snapshot = store.snapshot(job_id)?;
         if snapshot.model == model {
@@ -131,7 +138,7 @@ impl DownloadRegistry {
         }
     }
 
-    pub async fn get_active_job(&self, model: WhisperModel) -> Option<DownloadJobSnapshot> {
+    pub async fn get_active_job(&self, model: LocalModel) -> Option<DownloadJobSnapshot> {
         let store = self.inner.lock().await;
         let job_id = store.active_by_model.get(&model).copied()?;
         store.snapshot(job_id)
@@ -140,31 +147,61 @@ impl DownloadRegistry {
     async fn run_download_job(
         &self,
         job_id: Uuid,
-        model: WhisperModel,
-        download_url: String,
-        destination: PathBuf,
+        model: LocalModel,
+        targets: Vec<DownloadTarget>,
         client: reqwest::Client,
     ) -> Result<(), String> {
         self.mark_running(job_id).await?;
 
-        if let Some(parent) = destination.parent() {
+        let mut accum_downloaded: u64 = 0;
+        let mut accum_total: Option<u64> = Some(0);
+
+        for target in targets {
+            let (downloaded, total) = self
+                .download_target(job_id, &target, &client, accum_downloaded, accum_total)
+                .await?;
+
+            accum_downloaded += downloaded;
+            accum_total = match (accum_total, total) {
+                (Some(accum), Some(current)) => Some(accum + current),
+                _ => None,
+            };
+            self.set_progress(job_id, accum_downloaded, accum_total).await?;
+        }
+
+        self.mark_completed(job_id, model, accum_downloaded, accum_total)
+            .await
+    }
+
+    async fn download_target(
+        &self,
+        job_id: Uuid,
+        target: &DownloadTarget,
+        client: &reqwest::Client,
+        prior_downloaded: u64,
+        prior_total: Option<u64>,
+    ) -> Result<(u64, Option<u64>), String> {
+        if let Some(parent) = target.destination.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
                 .map_err(|err| format!("failed to create model directory: {err}"))?;
         }
 
-        let filename = destination
+        let filename = target
+            .destination
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or_else(|| "invalid destination filename".to_string())?;
 
-        let temp_path = destination.with_file_name(format!("{filename}.{job_id}.download"));
+        let temp_path = target
+            .destination
+            .with_file_name(format!("{filename}.{job_id}.download"));
 
         let _ = tokio::fs::remove_file(&temp_path).await;
 
         let result: Result<(u64, Option<u64>), String> = async {
             let response = client
-                .get(download_url)
+                .get(&target.url)
                 .send()
                 .await
                 .map_err(|err| format!("failed to request model download: {err}"))?;
@@ -177,7 +214,12 @@ impl DownloadRegistry {
             }
 
             let total_bytes = response.content_length();
-            self.set_progress(job_id, 0, total_bytes).await?;
+            self.set_progress(
+                job_id,
+                prior_downloaded,
+                combine_total(prior_total, total_bytes),
+            )
+            .await?;
 
             let mut stream = response.bytes_stream();
             let mut file = tokio::fs::File::create(&temp_path)
@@ -186,13 +228,40 @@ impl DownloadRegistry {
 
             let mut downloaded: u64 = 0;
 
-            while let Some(item) = stream.next().await {
-                let chunk = item.map_err(|err| format!("download stream failed: {err}"))?;
-                file.write_all(&chunk)
-                    .await
-                    .map_err(|err| format!("failed to write model file: {err}"))?;
-                downloaded += chunk.len() as u64;
-                self.set_progress(job_id, downloaded, total_bytes).await?;
+            if target.gzip {
+                let mut decoder = GzDecoder::new(file);
+
+                while let Some(item) = stream.next().await {
+                    let chunk = item.map_err(|err| format!("download stream failed: {err}"))?;
+                    decoder
+                        .write_all(&chunk)
+                        .map_err(|err| format!("failed to write model file: {err}"))?;
+                    downloaded += chunk.len() as u64;
+                    self.set_progress(
+                        job_id,
+                        prior_downloaded + downloaded,
+                        combine_total(prior_total, total_bytes),
+                    )
+                    .await?;
+                }
+
+                file = decoder
+                    .finish()
+                    .map_err(|err| format!("failed to finish model file: {err}"))?;
+            } else {
+                while let Some(item) = stream.next().await {
+                    let chunk = item.map_err(|err| format!("download stream failed: {err}"))?;
+                    file.write_all(&chunk)
+                        .await
+                        .map_err(|err| format!("failed to write model file: {err}"))?;
+                    downloaded += chunk.len() as u64;
+                    self.set_progress(
+                        job_id,
+                        prior_downloaded + downloaded,
+                        combine_total(prior_total, total_bytes),
+                    )
+                    .await?;
+                }
             }
 
             file.flush()
@@ -202,13 +271,13 @@ impl DownloadRegistry {
                 .await
                 .map_err(|err| format!("failed to sync model file: {err}"))?;
 
-            if destination.exists() {
-                tokio::fs::remove_file(&destination)
+            if target.destination.exists() {
+                tokio::fs::remove_file(&target.destination)
                     .await
                     .map_err(|err| format!("failed to replace existing model file: {err}"))?;
             }
 
-            tokio::fs::rename(&temp_path, &destination)
+            tokio::fs::rename(&temp_path, &target.destination)
                 .await
                 .map_err(|err| format!("failed to finalize model file: {err}"))?;
 
@@ -221,9 +290,7 @@ impl DownloadRegistry {
             return Err(err);
         }
 
-        let (downloaded, total_bytes) = result?;
-        self.mark_completed(job_id, model, downloaded, total_bytes)
-            .await
+        result
     }
 
     async fn mark_running(&self, job_id: Uuid) -> Result<(), String> {
@@ -258,7 +325,7 @@ impl DownloadRegistry {
     async fn mark_completed(
         &self,
         job_id: Uuid,
-        model: WhisperModel,
+        model: LocalModel,
         downloaded: u64,
         total_bytes: Option<u64>,
     ) -> Result<(), String> {
@@ -280,7 +347,7 @@ impl DownloadRegistry {
     async fn mark_failed(
         &self,
         job_id: Uuid,
-        model: WhisperModel,
+        model: LocalModel,
         error_message: String,
     ) -> Result<(), String> {
         let mut store = self.inner.lock().await;
@@ -290,6 +357,13 @@ impl DownloadRegistry {
         }
         store.active_by_model.remove(&model);
         Ok(())
+    }
+}
+
+fn combine_total(prior: Option<u64>, current: Option<u64>) -> Option<u64> {
+    match (prior, current) {
+        (Some(accum), Some(extra)) => Some(accum + extra),
+        _ => None,
     }
 }
 
@@ -314,9 +388,15 @@ impl DownloadStore {
     }
 }
 
-async fn existing_model_file_size(path: &PathBuf) -> Option<u64> {
-    match tokio::fs::metadata(path).await {
-        Ok(metadata) if metadata.is_file() && metadata.len() > 0 => Some(metadata.len()),
-        _ => None,
+async fn existing_model_files_size(targets: &[DownloadTarget]) -> Option<u64> {
+    let mut total: u64 = 0;
+    for target in targets {
+        match tokio::fs::metadata(&target.destination).await {
+            Ok(metadata) if metadata.is_file() && metadata.len() > 0 => {
+                total += metadata.len();
+            }
+            _ => return None,
+        }
     }
+    Some(total)
 }

@@ -2,6 +2,7 @@ import { createBrowserRouter, Outlet, RouterProvider } from "react-router-dom";
 import AppsPage from "./components/apps/AppsPage.tsx";
 import AssistantChatsPage from "./components/assistant/AssistantChatsPage.tsx";
 import AssistantSettingsPage from "./components/assistant/AssistantSettingsPage.tsx";
+import BackgroundRemoverPage from "./components/background-remover/BackgroundRemoverPage.tsx";
 import { PageLayout } from "./components/common/PageLayout.tsx";
 import DashboardPage from "./components/dashboard/DashboardPage.tsx";
 import DictionaryPage from "./components/dictionary/DictionaryPage.tsx";
@@ -104,6 +105,10 @@ export const browserRouter = createBrowserRouter([
               {
                 path: "focus/settings",
                 element: <FocusSettingsPage />,
+              },
+              {
+                path: "background-remover",
+                element: <BackgroundRemoverPage />,
               },
             ],
           },

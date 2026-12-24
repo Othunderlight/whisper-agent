@@ -33,8 +33,14 @@ pub fn spawn(
     log::info!("Spawning sidecar {program} from {}", path.display());
 
     let mut command = app.shell().command(&path).args(args);
-    if let Some(env) = env {
-        command = command.envs(env);
+    let mut spawn_env = env.unwrap_or_default();
+    if program.contains("background-remover") {
+        if let Some(webgpu_dir) = webgpu_resource_dir(app) {
+            prepend_library_path(&mut spawn_env, &webgpu_dir);
+        }
+    }
+    if !spawn_env.is_empty() {
+        command = command.envs(spawn_env);
     }
     if let Some(cwd) = cwd {
         command = command.current_dir(cwd);
@@ -97,6 +103,41 @@ pub fn kill(app: &tauri::AppHandle, pid: u32) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn webgpu_resource_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
+    paths::resource_dirs(app)
+        .into_iter()
+        .map(|dir| dir.join("resources").join("webgpu"))
+        .find(|dir| dir.is_dir())
+}
+
+fn prepend_library_path(env: &mut HashMap<String, String>, dir: &Path) {
+    let variable = if cfg!(target_os = "windows") {
+        "PATH"
+    } else if cfg!(target_os = "macos") {
+        "DYLD_LIBRARY_PATH"
+    } else {
+        "LD_LIBRARY_PATH"
+    };
+
+    let dir_text = dir.to_string_lossy().to_string();
+    let existing = env
+        .get(variable)
+        .cloned()
+        .or_else(|| std::env::var(variable).ok());
+    let combined = match existing.filter(|value| !value.is_empty()) {
+        Some(value) => {
+            let separator = if cfg!(target_os = "windows") {
+                ";"
+            } else {
+                ":"
+            };
+            format!("{dir_text}{separator}{value}")
+        }
+        None => dir_text,
+    };
+    env.insert(variable.to_string(), combined);
 }
 
 fn resolve_path(program: &str) -> Result<PathBuf, String> {

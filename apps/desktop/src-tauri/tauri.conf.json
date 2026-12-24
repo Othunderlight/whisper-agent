@@ -27,7 +27,8 @@
         "enable": true,
         "scope": [
           "$APPDATA/transcription-audio/**",
-          "$APPDATA/focus-screenshots/**"
+          "$APPDATA/focus-screenshots/**",
+          "$APPDATA/background-remover/**"
         ]
       }
     }
@@ -38,7 +39,8 @@
     "createUpdaterArtifacts": true,
     "externalBin": [
       "binaries/rust-transcription-cpu",
-      "binaries/rust-transcription-gpu"
+      "binaries/rust-transcription-gpu",
+      "binaries/rust-background-remover"
     ],
     "icon": [
       "icons/32x32.png",

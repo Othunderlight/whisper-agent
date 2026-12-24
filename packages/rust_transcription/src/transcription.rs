@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::compute::ComputeMode;
+use crate::models::{LocalModel, TINYASR_VAD_FILENAME};
 use serde::Serialize;
 use whisper_rs::{
     FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperError,
@@ -12,6 +13,7 @@ use whisper_rs::{
 
 #[derive(Debug, Clone)]
 pub struct TranscriptionInput {
+    pub model: LocalModel,
     pub model_path: PathBuf,
     pub samples: Vec<f32>,
     pub sample_rate: u32,
@@ -45,6 +47,7 @@ struct ResolvedDevice {
 pub struct TranscriptionEngine {
     mode: ComputeMode,
     context_cache: Arc<Mutex<HashMap<String, Arc<WhisperContext>>>>,
+    tinyasr_cache: Arc<Mutex<HashMap<String, Arc<tinyasr::Models>>>>,
 }
 
 impl TranscriptionEngine {
@@ -52,6 +55,7 @@ impl TranscriptionEngine {
         Self {
             mode,
             context_cache: Arc::new(Mutex::new(HashMap::new())),
+            tinyasr_cache: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -72,9 +76,13 @@ impl TranscriptionEngine {
             .map_err(|err| format!("device listing task failed: {err}"))?
     }
 
-    pub async fn validate_model(&self, model_path: PathBuf) -> Result<bool, String> {
+    pub async fn validate_model(
+        &self,
+        model: LocalModel,
+        model_path: PathBuf,
+    ) -> Result<bool, String> {
         let engine = self.clone();
-        tokio::task::spawn_blocking(move || engine.validate_model_blocking(&model_path))
+        tokio::task::spawn_blocking(move || engine.validate_model_blocking(model, &model_path))
             .await
             .map_err(|err| format!("model validation task failed: {err}"))?
     }
@@ -104,6 +112,10 @@ impl TranscriptionEngine {
         let processed = resample_to_16khz(&filtered_samples, input.sample_rate);
         if processed.is_empty() {
             return Err("unable to resample audio".to_string());
+        }
+
+        if input.model.is_tiny_asr() {
+            return self.transcribe_with_tinyasr(&input, processed);
         }
 
         let device = self.resolve_device_blocking(input.device_id.as_deref())?;
@@ -154,9 +166,93 @@ impl TranscriptionEngine {
         })
     }
 
-    fn validate_model_blocking(&self, model_path: &Path) -> Result<bool, String> {
+    fn transcribe_with_tinyasr(
+        &self,
+        input: &TranscriptionInput,
+        processed: Vec<f32>,
+    ) -> Result<TranscriptionOutput, String> {
+        let models = self.tinyasr_for_model(&input.model_path)?;
+        let language = input
+            .language
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("auto"))
+            .map(str::to_ascii_lowercase);
+
+        let langs: Vec<&str> = language.iter().map(String::as_str).collect();
+        let mut transcription =
+            tinyasr::Transcription::new(&models, &langs, tinyasr::DEFAULT_BEAM);
+        transcription.push(&processed);
+        transcription.finish();
+
+        let mut transcript = String::new();
+        for words in &mut transcription {
+            for word in words {
+                let text = word.text.trim();
+                if text.is_empty() {
+                    continue;
+                }
+                if !transcript.is_empty() && !word.join {
+                    transcript.push(' ');
+                }
+                transcript.push_str(text);
+            }
+        }
+
+        Ok(TranscriptionOutput {
+            text: transcript.trim().to_string(),
+            inference_device: "CPU".to_string(),
+        })
+    }
+
+    fn tinyasr_for_model(&self, model_path: &Path) -> Result<Arc<tinyasr::Models>, String> {
+        let model_key = model_path
+            .to_str()
+            .ok_or_else(|| "model path is not valid UTF-8".to_string())?
+            .to_string();
+
+        if let Some(existing) = self
+            .tinyasr_cache
+            .lock()
+            .map_err(|_| "tinyasr cache lock poisoned".to_string())?
+            .get(&model_key)
+            .cloned()
+        {
+            return Ok(existing);
+        }
+
+        let vad_path = model_path
+            .parent()
+            .ok_or_else(|| "tinyasr model path has no parent directory".to_string())?
+            .join(TINYASR_VAD_FILENAME);
+
+        let mut models = tinyasr::Models::load_file(model_path, &vad_path)
+            .map_err(|err| format!("failed to load tinyasr model: {err}"))?;
+        let threads = std::thread::available_parallelism()
+            .map(|value| value.get())
+            .unwrap_or(1);
+        models.set_threads(threads);
+
+        let models = Arc::new(models);
+        let mut cache = self
+            .tinyasr_cache
+            .lock()
+            .map_err(|_| "tinyasr cache lock poisoned".to_string())?;
+
+        Ok(cache.entry(model_key).or_insert_with(|| models).clone())
+    }
+
+    fn validate_model_blocking(
+        &self,
+        model: LocalModel,
+        model_path: &Path,
+    ) -> Result<bool, String> {
         if !model_path.exists() {
             return Ok(false);
+        }
+
+        if model.is_tiny_asr() {
+            return self.tinyasr_for_model(model_path).map(|_| true);
         }
 
         let model_path_str = model_path

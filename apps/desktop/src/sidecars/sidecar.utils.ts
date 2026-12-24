@@ -23,6 +23,92 @@ export const createDeferred = <T>(): Deferred<T> => {
   return { promise, resolve, reject };
 };
 
+export class SidecarRequestError extends Error {
+  status?: number;
+  code?: string;
+
+  constructor(message: string, status?: number, code?: string) {
+    super(message);
+    this.name = "SidecarRequestError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export const isSidecarRetriableError = (error: unknown): boolean => {
+  if (!(error instanceof SidecarRequestError)) {
+    return false;
+  }
+
+  return error.status === undefined || error.status >= 500;
+};
+
+const buildSidecarHttpError = async (
+  response: Response,
+): Promise<SidecarRequestError> => {
+  const status = response.status;
+  const fallbackMessage = `Sidecar request failed (${status})`;
+
+  try {
+    const payload = (await response.json()) as {
+      error?: { code?: string; message?: string };
+    };
+    return new SidecarRequestError(
+      payload.error?.message || fallbackMessage,
+      status,
+      payload.error?.code,
+    );
+  } catch {
+    const text = await response.text().catch(() => "");
+    return new SidecarRequestError(
+      text.trim() || fallbackMessage,
+      status,
+      undefined,
+    );
+  }
+};
+
+export const requestSidecarJson = async <T>(
+  baseUrl: string,
+  path: string,
+  init?: RequestInit,
+  options?: {
+    timeoutMs?: number;
+    retries?: number;
+    retryDelayMs?: number;
+  },
+): Promise<T> => {
+  const retries = options?.retries ?? 2;
+  const timeoutMs = options?.timeoutMs ?? 120_000;
+  const retryDelayMs = options?.retryDelayMs ?? 250;
+  let lastError: unknown = null;
+
+  for (let attempt = 1; attempt <= retries; attempt += 1) {
+    try {
+      const response = await fetchWithTimeout(
+        `${baseUrl}${path}`,
+        init,
+        timeoutMs,
+      );
+      if (!response.ok) {
+        throw await buildSidecarHttpError(response);
+      }
+      return (await response.json()) as T;
+    } catch (error) {
+      lastError = error;
+      if (attempt < retries && isSidecarRetriableError(error)) {
+        await sleep(retryDelayMs * attempt);
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(`Request failed for ${path}`);
+};
+
 export const isTauriEnvironment = (): boolean => {
   if (typeof window === "undefined") {
     return false;

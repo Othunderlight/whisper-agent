@@ -10,8 +10,9 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::downloads::DownloadTarget;
 use crate::errors::ApiError;
-use crate::models::WhisperModel;
+use crate::models::LocalModel;
 use crate::state::AppState;
 use crate::transcription::{ComputeDevice, TranscriptionInput};
 
@@ -97,7 +98,7 @@ struct ModelStatusQuery {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ModelStatusResponse {
-    model: WhisperModel,
+    model: LocalModel,
     downloaded: bool,
     valid: bool,
     file_bytes: Option<u64>,
@@ -109,12 +110,11 @@ async fn download_model(
     Path(path): Path<ModelPath>,
 ) -> Result<Json<crate::downloads::DownloadJobSnapshot>, ApiError> {
     let model = parse_model(&path.model)?;
-    let destination = state.model_path(model);
-    let url = model.download_url();
+    let targets = download_targets(&state, model);
 
     let snapshot = state
         .downloads
-        .start_or_get_active(model, url, destination, state.http_client.clone())
+        .start_or_get_active(model, targets, state.http_client.clone())
         .await
         .map_err(|err| ApiError::internal("download_start_failed", err))?;
 
@@ -170,19 +170,27 @@ async fn delete_model(
         }
     }
 
-    let model_path = state.model_path(model);
-    match tokio::fs::remove_file(&model_path).await {
-        Ok(_) => {}
-        Err(err) if err.kind() == ErrorKind::NotFound => {}
-        Err(err) => {
-            return Err(ApiError::internal(
-                "model_delete_failed",
-                format!("failed to delete model '{}': {err}", model.as_slug()),
-            ));
+    let model_dir = state.model_dir(model);
+    for file in model.files() {
+        let model_path = model_dir.join(&file.filename);
+        match tokio::fs::remove_file(&model_path).await {
+            Ok(_) => {}
+            Err(err) if err.kind() == ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(ApiError::internal(
+                    "model_delete_failed",
+                    format!("failed to delete model '{}': {err}", model.as_slug()),
+                ));
+            }
         }
+
+        remove_partial_model_downloads(&model_path, model).await?;
     }
 
-    remove_partial_model_downloads(&model_path, model).await?;
+    if model.subdir().is_some() {
+        let _ = tokio::fs::remove_dir(&model_dir).await;
+    }
+
     let status = read_model_status(&state, model, false).await?;
     Ok(Json(status))
 }
@@ -190,7 +198,7 @@ async fn delete_model(
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TranscribeRequest {
-    model: WhisperModel,
+    model: LocalModel,
     samples: Vec<f32>,
     sample_rate: u32,
     language: Option<String>,
@@ -201,7 +209,7 @@ struct TranscribeRequest {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CreateTranscriptionSessionRequest {
-    model: WhisperModel,
+    model: LocalModel,
     sample_rate: u32,
     language: Option<String>,
     initial_prompt: Option<String>,
@@ -236,7 +244,7 @@ struct DeleteTranscriptionSessionResponse {
 #[serde(rename_all = "camelCase")]
 struct TranscribeResponse {
     text: String,
-    model: WhisperModel,
+    model: LocalModel,
     inference_device: String,
     duration_ms: u128,
 }
@@ -363,17 +371,30 @@ async fn delete_transcription_session(
     Ok(Json(DeleteTranscriptionSessionResponse { deleted }))
 }
 
-fn parse_model(value: &str) -> Result<WhisperModel, ApiError> {
-    WhisperModel::from_slug(value).ok_or_else(|| {
+fn parse_model(value: &str) -> Result<LocalModel, ApiError> {
+    LocalModel::from_slug(value).ok_or_else(|| {
         ApiError::bad_request(
             "invalid_model",
             format!(
                 "unsupported model '{}'; supported values: {}",
                 value,
-                WhisperModel::supported().join(", ")
+                LocalModel::supported().join(", ")
             ),
         )
     })
+}
+
+fn download_targets(state: &AppState, model: LocalModel) -> Vec<DownloadTarget> {
+    let model_dir = state.model_dir(model);
+    model
+        .files()
+        .into_iter()
+        .map(|file| DownloadTarget {
+            destination: model_dir.join(file.filename),
+            url: file.url,
+            gzip: file.gzip,
+        })
+        .collect()
 }
 
 fn parse_session_id(value: &str) -> Result<Uuid, ApiError> {
@@ -406,37 +427,32 @@ fn decode_f32le_samples(bytes: &[u8]) -> Result<Vec<f32>, ApiError> {
 
 async fn ensure_model_downloaded(
     state: &AppState,
-    model: WhisperModel,
+    model: LocalModel,
 ) -> Result<PathBuf, ApiError> {
-    let model_path = state.model_path(model);
-    let metadata = tokio::fs::metadata(&model_path).await.map_err(|_| {
-        ApiError::not_found(
-            "model_not_downloaded",
-            format!(
-                "model '{}' is not downloaded; call /v1/models/{}/download first",
-                model.as_slug(),
-                model.as_slug()
-            ),
-        )
-    })?;
+    let model_dir = state.model_dir(model);
+    for file in model.files() {
+        let path = model_dir.join(&file.filename);
+        let metadata = tokio::fs::metadata(&path).await.map_err(|_| model_not_downloaded(model))?;
 
-    if !metadata.is_file() || metadata.len() == 0 {
-        return Err(ApiError::not_found(
-            "model_not_downloaded",
-            format!(
-                "model '{}' is not downloaded; call /v1/models/{}/download first",
-                model.as_slug(),
-                model.as_slug()
-            ),
-        ));
+        if !metadata.is_file() || metadata.len() == 0 {
+            return Err(model_not_downloaded(model));
+        }
     }
 
-    Ok(model_path)
+    Ok(state.model_path(model))
+}
+
+fn model_not_downloaded(model: LocalModel) -> ApiError {
+    let slug = model.as_slug();
+    ApiError::not_found(
+        "model_not_downloaded",
+        format!("model '{slug}' is not downloaded; call /v1/models/{slug}/download first"),
+    )
 }
 
 async fn run_transcription_request(
     state: &AppState,
-    model: WhisperModel,
+    model: LocalModel,
     model_path: PathBuf,
     samples: Vec<f32>,
     sample_rate: u32,
@@ -447,6 +463,7 @@ async fn run_transcription_request(
     state
         .transcriber
         .transcribe(TranscriptionInput {
+            model,
             model_path,
             samples,
             sample_rate,
@@ -460,18 +477,30 @@ async fn run_transcription_request(
 
 async fn read_model_status(
     state: &AppState,
-    model: WhisperModel,
+    model: LocalModel,
     validate: bool,
 ) -> Result<ModelStatusResponse, ApiError> {
-    let model_path = state.model_path(model);
-    let metadata = tokio::fs::metadata(&model_path).await.ok();
+    let model_dir = state.model_dir(model);
+    let mut downloaded = true;
+    let mut file_bytes: Option<u64> = Some(0);
 
-    let downloaded = metadata
-        .as_ref()
-        .map(|meta| meta.is_file() && meta.len() > 0)
-        .unwrap_or(false);
+    for file in model.files() {
+        let metadata = tokio::fs::metadata(model_dir.join(&file.filename)).await.ok();
+        let is_valid_file = metadata
+            .as_ref()
+            .map(|meta| meta.is_file() && meta.len() > 0)
+            .unwrap_or(false);
 
-    let file_bytes = metadata.map(|meta| meta.len());
+        if !is_valid_file {
+            downloaded = false;
+            break;
+        }
+
+        file_bytes = match (file_bytes, metadata) {
+            (Some(total), Some(meta)) => Some(total + meta.len()),
+            _ => None,
+        };
+    }
 
     if !downloaded {
         return Ok(ModelStatusResponse {
@@ -493,7 +522,11 @@ async fn read_model_status(
         });
     }
 
-    match state.transcriber.validate_model(model_path).await {
+    match state
+        .transcriber
+        .validate_model(model, state.model_path(model))
+        .await
+    {
         Ok(valid) => Ok(ModelStatusResponse {
             model,
             downloaded: true,
@@ -513,7 +546,7 @@ async fn read_model_status(
 
 async fn remove_partial_model_downloads(
     model_path: &FsPath,
-    model: WhisperModel,
+    model: LocalModel,
 ) -> Result<(), ApiError> {
     let parent = match model_path.parent() {
         Some(parent) => parent,
@@ -577,7 +610,7 @@ async fn remove_partial_model_downloads(
     Ok(())
 }
 
-fn map_transcription_error(model: WhisperModel, error: String) -> ApiError {
+fn map_transcription_error(model: LocalModel, error: String) -> ApiError {
     let lower = error.to_ascii_lowercase();
 
     if lower.contains("sample")
@@ -589,14 +622,7 @@ fn map_transcription_error(model: WhisperModel, error: String) -> ApiError {
     } else if lower.contains("device") {
         ApiError::bad_request("invalid_device", error)
     } else if lower.contains("model") && lower.contains("failed") {
-        ApiError::not_found(
-            "model_not_downloaded",
-            format!(
-                "model '{}' is not downloaded; call /v1/models/{}/download first",
-                model.as_slug(),
-                model.as_slug()
-            ),
-        )
+        model_not_downloaded(model)
     } else {
         ApiError::internal("transcription_failed", error)
     }
