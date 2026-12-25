@@ -178,14 +178,7 @@ impl TranscriptionEngine {
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("auto"));
-        let language = match requested_language {
-            Some(language) => language.to_string(),
-            None => models
-                .langs()
-                .first()
-                .map(|value| value.to_string())
-                .ok_or_else(|| "tinyasr model has no languages".to_string())?,
-        };
+        let language = resolve_tinyasr_language(&models.langs(), requested_language)?;
 
         let mut transcription =
             tinyasr::Transcription::new(&models, &language, tinyasr::DEFAULT_BEAM)?;
@@ -424,6 +417,39 @@ impl TranscriptionEngine {
     }
 }
 
+fn resolve_tinyasr_language(
+    languages: &[&str],
+    requested: Option<&str>,
+) -> Result<String, String> {
+    let first = languages
+        .first()
+        .ok_or_else(|| "tinyasr model has no languages".to_string())?;
+
+    let Some(requested) = requested else {
+        return Ok((*first).to_string());
+    };
+
+    let requested = requested.to_ascii_lowercase().replace('_', "-");
+    let base = requested.split('-').next().unwrap_or(&requested);
+
+    if let Some(exact) = languages
+        .iter()
+        .find(|code| code.to_ascii_lowercase().replace('_', "-") == requested)
+    {
+        return Ok((*exact).to_string());
+    }
+
+    let matching = languages.iter().find(|code| {
+        code.to_ascii_lowercase()
+            .replace('_', "-")
+            .split('-')
+            .next()
+            .is_some_and(|code_base| code_base == base)
+    });
+
+    Ok(matching.unwrap_or(first).to_string())
+}
+
 fn collect_transcription(state: &whisper_rs::WhisperState) -> Result<String, String> {
     let mut transcript = String::new();
 
@@ -483,6 +509,36 @@ fn resample_to_16khz(samples: &[f32], sample_rate: u32) -> Vec<f32> {
     }
 
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_tinyasr_language;
+
+    #[test]
+    fn tinyasr_language_resolution() {
+        let arabic = [
+            "ar",
+            "ar-EG",
+            "ar-Levantine",
+            "ar-Gulf",
+            "ar-IQ",
+            "ar-MA",
+        ];
+        let multilingual = ["en", "ru", "uk"];
+
+        assert_eq!(resolve_tinyasr_language(&arabic, Some("ar")), Ok("ar".to_string()));
+        assert_eq!(resolve_tinyasr_language(&arabic, Some("AR-eg")), Ok("ar-EG".to_string()));
+        assert_eq!(
+            resolve_tinyasr_language(&arabic, Some("ar_SA")),
+            Ok("ar".to_string())
+        );
+        assert_eq!(resolve_tinyasr_language(&arabic, Some("en")), Ok("ar".to_string()));
+        assert_eq!(resolve_tinyasr_language(&arabic, None), Ok("ar".to_string()));
+        assert_eq!(resolve_tinyasr_language(&multilingual, Some("uk")), Ok("uk".to_string()));
+        assert_eq!(resolve_tinyasr_language(&multilingual, Some("fr")), Ok("en".to_string()));
+        assert!(resolve_tinyasr_language(&[], Some("en")).is_err());
+    }
 }
 
 pub fn ensure_gpu_runtime_available() -> Result<(), String> {
