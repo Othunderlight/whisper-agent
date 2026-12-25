@@ -39,7 +39,7 @@ import {
 import { formatSize } from "../../utils/format.utils";
 import { type LocalSidecarDownloadSnapshot } from "../../sidecars";
 import {
-  type LocalWhisperModel,
+  type LocalTranscriptionModel,
   normalizeLocalWhisperModel,
 } from "../../utils/local-transcription.utils";
 import { ManagedByOrgNotice } from "../common/ManagedByOrgNotice";
@@ -52,7 +52,7 @@ import { ApiKeyList } from "./ApiKeyList";
 import { RyoikiTenkaiCloudSetting } from "./RyoikiTenkaiCloudSetting";
 
 type ModelOption = {
-  value: LocalWhisperModel;
+  value: LocalTranscriptionModel;
   label: string;
   helper: string;
 };
@@ -92,6 +92,61 @@ const MODEL_OPTIONS: ModelOption[] = [
     value: "hindi2hinglish",
     label: "Whisper Hindi2Hinglish Apex (595 MB)",
     helper: "Hindi speech transcribed as Hinglish (Latin script)",
+  },
+  {
+    value: "tinyasr-en-ru-uk",
+    label: "tinyasr English/Russian/Ukrainian (32 MB)",
+    helper: "Small and fast; English, Russian, Ukrainian",
+  },
+  {
+    value: "tinyasr-en-es-it-pt",
+    label: "tinyasr English/Spanish/Italian/Portuguese (31 MB)",
+    helper: "Small and fast; English, Spanish, Italian, Portuguese",
+  },
+  {
+    value: "tinyasr-uz",
+    label: "tinyasr Uzbek (33 MB)",
+    helper: "Small and fast; Uzbek (Latin, Cyrillic and mixed)",
+  },
+  {
+    value: "tinyasr-en-fa",
+    label: "tinyasr English/Persian (29 MB)",
+    helper: "Small and fast; English and Persian",
+  },
+  {
+    value: "tinyasr-en-km",
+    label: "tinyasr English/Khmer (29 MB)",
+    helper: "Small and fast; English and Khmer",
+  },
+  {
+    value: "tinyasr-ar",
+    label: "tinyasr Arabic (30 MB)",
+    helper: "Small and fast; Arabic",
+  },
+  {
+    value: "tinyasr-id-ms",
+    label: "tinyasr Indonesian/Malay (30 MB)",
+    helper: "Small and fast; Indonesian and Malay",
+  },
+  {
+    value: "tinyasr-fr-de",
+    label: "tinyasr French/German (31 MB)",
+    helper: "Small and fast; French and German",
+  },
+  {
+    value: "tinyasr-zh",
+    label: "tinyasr Chinese (36 MB)",
+    helper: "Small and fast; Simplified and Traditional Chinese",
+  },
+  {
+    value: "tinyasr-tr-az",
+    label: "tinyasr Turkish/Azerbaijani (30 MB)",
+    helper: "Small and fast; Turkish and Azerbaijani",
+  },
+  {
+    value: "tinyasr-hi-mr-ur",
+    label: "tinyasr Hindi/Marathi/Urdu (30 MB)",
+    helper: "Small and fast; Hindi, Marathi and Urdu",
   },
 ];
 
@@ -223,7 +278,7 @@ export const AITranscriptionConfiguration = ({
   }, []);
 
   const handleDownloadModel = useCallback(
-    (model: LocalWhisperModel) => {
+    (model: LocalTranscriptionModel) => {
       if (
         isLocalTranscriptionModelDownloadInProgress(
           localTranscriptionConfig.modelDownloads[model],
@@ -238,7 +293,7 @@ export const AITranscriptionConfiguration = ({
   );
 
   const handleDeleteModel = useCallback(
-    (model: LocalWhisperModel) => {
+    (model: LocalTranscriptionModel) => {
       if (localTranscriptionConfig.modelDeletes[model]) {
         return;
       }

@@ -222,19 +222,15 @@ impl DownloadRegistry {
             .await?;
 
             let mut stream = response.bytes_stream();
-            let mut file = tokio::fs::File::create(&temp_path)
-                .await
-                .map_err(|err| format!("failed to create temporary model file: {err}"))?;
-
             let mut downloaded: u64 = 0;
 
             if target.gzip {
-                let mut decoder = GzDecoder::new(file);
+                let mut decoder = GzDecoder::new(std::fs::File::create(&temp_path)
+                    .map_err(|err| format!("failed to create temporary model file: {err}"))?);
 
                 while let Some(item) = stream.next().await {
                     let chunk = item.map_err(|err| format!("download stream failed: {err}"))?;
-                    decoder
-                        .write_all(&chunk)
+                    std::io::Write::write_all(&mut decoder, &chunk)
                         .map_err(|err| format!("failed to write model file: {err}"))?;
                     downloaded += chunk.len() as u64;
                     self.set_progress(
@@ -245,10 +241,16 @@ impl DownloadRegistry {
                     .await?;
                 }
 
-                file = decoder
+                let file = decoder
                     .finish()
                     .map_err(|err| format!("failed to finish model file: {err}"))?;
+                file.sync_all()
+                    .map_err(|err| format!("failed to sync model file: {err}"))?;
             } else {
+                let mut file = tokio::fs::File::create(&temp_path)
+                    .await
+                    .map_err(|err| format!("failed to create temporary model file: {err}"))?;
+
                 while let Some(item) = stream.next().await {
                     let chunk = item.map_err(|err| format!("download stream failed: {err}"))?;
                     file.write_all(&chunk)
@@ -262,14 +264,14 @@ impl DownloadRegistry {
                     )
                     .await?;
                 }
-            }
 
-            file.flush()
-                .await
-                .map_err(|err| format!("failed to flush model file: {err}"))?;
-            file.sync_all()
-                .await
-                .map_err(|err| format!("failed to sync model file: {err}"))?;
+                file.flush()
+                    .await
+                    .map_err(|err| format!("failed to flush model file: {err}"))?;
+                file.sync_all()
+                    .await
+                    .map_err(|err| format!("failed to sync model file: {err}"))?;
+            }
 
             if target.destination.exists() {
                 tokio::fs::remove_file(&target.destination)

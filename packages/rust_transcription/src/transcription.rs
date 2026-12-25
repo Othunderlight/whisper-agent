@@ -101,7 +101,8 @@ impl TranscriptionEngine {
 
         let filtered_samples: Vec<f32> = input
             .samples
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|sample| sample.is_finite())
             .collect();
 
@@ -172,16 +173,22 @@ impl TranscriptionEngine {
         processed: Vec<f32>,
     ) -> Result<TranscriptionOutput, String> {
         let models = self.tinyasr_for_model(&input.model_path)?;
-        let language = input
+        let requested_language = input
             .language
             .as_deref()
             .map(str::trim)
-            .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("auto"))
-            .map(str::to_ascii_lowercase);
+            .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("auto"));
+        let language = match requested_language {
+            Some(language) => language.to_string(),
+            None => models
+                .langs()
+                .first()
+                .map(|value| value.to_string())
+                .ok_or_else(|| "tinyasr model has no languages".to_string())?,
+        };
 
-        let langs: Vec<&str> = language.iter().map(String::as_str).collect();
         let mut transcription =
-            tinyasr::Transcription::new(&models, &langs, tinyasr::DEFAULT_BEAM);
+            tinyasr::Transcription::new(&models, &language, tinyasr::DEFAULT_BEAM)?;
         transcription.push(&processed);
         transcription.finish();
 

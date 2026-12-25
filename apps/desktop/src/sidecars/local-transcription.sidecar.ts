@@ -466,7 +466,9 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
     return Float32Array.from(samples);
   }
 
-  private async ensureModelReady(model: LocalTranscriptionModel): Promise<void> {
+  private async ensureModelReady(
+    model: LocalTranscriptionModel,
+  ): Promise<void> {
     const existing = this.readyModels.get(model);
     if (existing) {
       return await existing;

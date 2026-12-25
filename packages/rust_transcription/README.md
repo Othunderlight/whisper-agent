@@ -15,7 +15,9 @@ It exposes one REST interface for both CPU and GPU binaries:
 - `POST /v1/transcriptions/sessions/{sessionId}/finalize`
 - `DELETE /v1/transcriptions/sessions/{sessionId}`
 
-Supported models: `tiny`, `base`, `small`, `medium`, `large`, `turbo`.
+Supported models: Whisper (`tiny`, `base`, `small`, `medium`, `large`, `turbo`, `hindi2hinglish`) and tinyasr (`tinyasr-en-ru-uk`, `tinyasr-en-es-it-pt`, `tinyasr-uz`, `tinyasr-en-fa`, `tinyasr-en-km`, `tinyasr-ar`, `tinyasr-id-ms`, `tinyasr-fr-de`, `tinyasr-zh`, `tinyasr-tr-az`, `tinyasr-hi-mr-ur`).
+
+tinyasr models download `silero_vad.onnx.gz` next to the recognizer and gunzip both files into a per-model folder. tinyasr runs on the CPU only, on both the CPU and GPU binaries.
 
 ## Build
 
@@ -55,6 +57,7 @@ If GPU runtime is not available, the GPU binary exits with a non-zero code.
 - `RUST_TRANSCRIPTION_MODEL_URL_MEDIUM`
 - `RUST_TRANSCRIPTION_MODEL_URL_LARGE`
 - `RUST_TRANSCRIPTION_MODEL_URL_TURBO`
+- `RUST_TRANSCRIPTION_MODEL_URL_<MODEL>` (for example `RUST_TRANSCRIPTION_MODEL_URL_TINYASR_EN_RU_UK`)
 
 ## API
 

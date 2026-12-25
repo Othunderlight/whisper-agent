@@ -29,7 +29,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tracing = "0.1"
-tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "27a9038d667b49350b529dfcadb45c210f98be75" }
+tinyasr = { path = "../tinyasr" }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 whisper-rs = { version = "0.16.0", default-features = false, features = ["raw-api"] }

@@ -102,10 +102,7 @@ export const normalizeLocalWhisperModel = (
     return "hindi2hinglish";
   }
 
-  if (
-    normalized &&
-    (LOCAL_TINYASR_MODELS as string[]).includes(normalized)
-  ) {
+  if (normalized && (LOCAL_TINYASR_MODELS as string[]).includes(normalized)) {
     return normalized as LocalTinyAsrModel;
   }
 
