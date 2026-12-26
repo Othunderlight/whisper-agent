@@ -95,12 +95,15 @@ export const requestSidecarJson = async <T>(
       }
       return (await response.json()) as T;
     } catch (error) {
-      lastError = error;
-      if (attempt < retries && isSidecarRetriableError(error)) {
+      lastError =
+        error instanceof SidecarRequestError
+          ? error
+          : new SidecarRequestError(toErrorMessage(error));
+      if (attempt < retries && isSidecarRetriableError(lastError)) {
         await sleep(retryDelayMs * attempt);
         continue;
       }
-      throw error;
+      throw lastError;
     }
   }
 

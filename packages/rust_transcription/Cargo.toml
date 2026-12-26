@@ -39,3 +39,9 @@ http-body-util = "0.1"
 tower = "0.5"
 hound = "3.5"
 tempfile = "3"
+
+# tinyasr's INT4 inference kernels are unusably slow without optimization, even in dev builds.
+[profile.dev.package.tinyasr]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false

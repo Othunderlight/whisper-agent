@@ -48,6 +48,7 @@ pub struct TranscriptionEngine {
     mode: ComputeMode,
     context_cache: Arc<Mutex<HashMap<String, Arc<WhisperContext>>>>,
     tinyasr_cache: Arc<Mutex<HashMap<String, Arc<tinyasr::Models>>>>,
+    load_lock: Arc<Mutex<()>>,
 }
 
 impl TranscriptionEngine {
@@ -56,6 +57,7 @@ impl TranscriptionEngine {
             mode,
             context_cache: Arc::new(Mutex::new(HashMap::new())),
             tinyasr_cache: Arc::new(Mutex::new(HashMap::new())),
+            load_lock: Arc::new(Mutex::new(())),
         }
     }
 
@@ -221,6 +223,21 @@ impl TranscriptionEngine {
             return Ok(existing);
         }
 
+        let _load_guard = self
+            .load_lock
+            .lock()
+            .map_err(|_| "model load lock poisoned".to_string())?;
+
+        if let Some(existing) = self
+            .tinyasr_cache
+            .lock()
+            .map_err(|_| "tinyasr cache lock poisoned".to_string())?
+            .get(&model_key)
+            .cloned()
+        {
+            return Ok(existing);
+        }
+
         let vad_path = model_path
             .parent()
             .ok_or_else(|| "tinyasr model path has no parent directory".to_string())?
@@ -255,15 +272,9 @@ impl TranscriptionEngine {
             return self.tinyasr_for_model(model_path).map(|_| true);
         }
 
-        let model_path_str = model_path
-            .to_str()
-            .ok_or_else(|| "model path is not valid UTF-8".to_string())?;
-
         let device = self.resolve_device_blocking(None)?;
-        let params = self.context_params(&device)?;
-        WhisperContext::new_with_params(model_path_str, params)
+        self.context_for_model(model_path, &device)
             .map(|_| true)
-            .map_err(|err| format!("failed to load model: {err}"))
     }
 
     fn context_for_model(
@@ -276,6 +287,21 @@ impl TranscriptionEngine {
             .ok_or_else(|| "model path is not valid UTF-8".to_string())?
             .to_string();
         let key = format!("{model_key}#{}", device.id);
+
+        if let Some(existing) = self
+            .context_cache
+            .lock()
+            .map_err(|_| "context cache lock poisoned".to_string())?
+            .get(&key)
+            .cloned()
+        {
+            return Ok(existing);
+        }
+
+        let _load_guard = self
+            .load_lock
+            .lock()
+            .map_err(|_| "model load lock poisoned".to_string())?;
 
         if let Some(existing) = self
             .context_cache

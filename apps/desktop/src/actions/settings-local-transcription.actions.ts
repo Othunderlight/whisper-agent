@@ -89,7 +89,28 @@ export const refreshLocalTranscriptionDevices = async ({
   }
 };
 
+let pendingModelStatusRefresh: Promise<LocalTranscriptionModelStatusMap | null> | null =
+  null;
+
 export const refreshLocalTranscriptionModelStatuses = async ({
+  showErrors = true,
+}: {
+  showErrors?: boolean;
+} = {}): Promise<LocalTranscriptionModelStatusMap | null> => {
+  if (pendingModelStatusRefresh) {
+    return await pendingModelStatusRefresh;
+  }
+
+  pendingModelStatusRefresh = loadLocalTranscriptionModelStatuses({
+    showErrors,
+  }).finally(() => {
+    pendingModelStatusRefresh = null;
+  });
+
+  return await pendingModelStatusRefresh;
+};
+
+const loadLocalTranscriptionModelStatuses = async ({
   showErrors = true,
 }: {
   showErrors?: boolean;
