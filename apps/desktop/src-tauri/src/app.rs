@@ -126,6 +126,13 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
 
             log::info!("Starting application setup...");
 
+            #[cfg(target_os = "macos")]
+            if let Some(main_window) = app.get_webview_window("main") {
+                if let Err(err) = main_window.set_decorations(true) {
+                    log::error!("failed to enable macOS window decorations: {err}");
+                }
+            }
+
             // Purge old log files, keeping the latest 10
             crate::system::diagnostics::purge_old_logs(app.handle());
 

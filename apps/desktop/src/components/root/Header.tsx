@@ -15,6 +15,7 @@ import {
   useColorScheme,
 } from "@mui/material";
 import { getIdentifier } from "@tauri-apps/api/app";
+import { isMacOS } from "../../utils/env.utils";
 import { useMemo, useState } from "react";
 import { FormattedMessage } from "react-intl";
 import { useNavigate } from "react-router-dom";
@@ -42,6 +43,12 @@ import { TrialCountdown } from "../common/TrialCountdown";
 import { maybeArrayElements } from "../settings/AIPostProcessingConfiguration";
 import { GpuMigrationDialog } from "./GpuMigrationDialog";
 import { SenderReceiverChip } from "./SenderReceiverChip";
+import {
+  dragRegionProps,
+  handleTitleBarDoubleClick,
+  WindowControls,
+  WindowResizeEdges,
+} from "./WindowControls";
 
 export type BaseHeaderProps = {
   logo?: React.ReactNode;
@@ -59,12 +66,17 @@ export const BaseHeader = ({
       direction="row"
       justifyContent="space-between"
       alignItems="center"
-      sx={{ py: 1, px: 2 }}
+      onDoubleClick={handleTitleBarDoubleClick}
+      sx={{ py: 1, pl: isMacOS() ? 10 : 2, pr: 1.5 }}
+      {...dragRegionProps}
     >
       <Box sx={{ py: 0.5, pr: 1 }}>{logo}</Box>
       {leftContent}
-      <Box sx={{ flexGrow: 1 }} />
-      {rightContent}
+      <Box sx={{ flexGrow: 1, alignSelf: "stretch" }} {...dragRegionProps} />
+      <Stack direction="row" alignItems="center" gap={1}>
+        {rightContent}
+        <WindowControls />
+      </Stack>
     </Stack>
   );
 };
@@ -247,6 +259,7 @@ export const AppHeader = () => {
 
   return (
     <>
+      <WindowResizeEdges />
       <BaseHeader
         logo={logo}
         leftContent={leftContent}
