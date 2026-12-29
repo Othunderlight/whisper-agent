@@ -282,12 +282,49 @@ function resolveGpuBuildState(target) {
           "Vulkan development libraries not found (pkg-config --exists vulkan failed)",
       };
     }
+
+    if (!hasSpirvHeaders()) {
+      return {
+        canBuildNative: false,
+        reason:
+          "SPIRV-Headers not found (install spirv-headers-devel / spirv-headers or the Vulkan SDK)",
+      };
+    }
   }
 
   return {
     canBuildNative: true,
     reason: null,
   };
+}
+
+function hasSpirvHeaders() {
+  const pkgCheck = spawnSync("pkg-config", ["--exists", "SPIRV-Headers"], {
+    stdio: "ignore",
+  });
+  if (pkgCheck.status === 0) {
+    return true;
+  }
+
+  const candidates = [
+    process.env.SPIRV_HEADERS_DIR,
+    process.env.VULKAN_SDK,
+    "/usr",
+    "/usr/local",
+  ].filter(Boolean);
+
+  const cmakeDirs = [];
+  for (const prefix of candidates) {
+    cmakeDirs.push(
+      join(prefix, "share", "cmake", "SPIRV-Headers"),
+      join(prefix, "lib", "cmake", "SPIRV-Headers"),
+      join(prefix, "lib64", "cmake", "SPIRV-Headers"),
+    );
+  }
+
+  return cmakeDirs.some((dir) =>
+    existsSync(join(dir, "SPIRV-HeadersConfig.cmake")),
+  );
 }
 
 // --- Background remover sidecar (GPU-only WebGPU) ---

@@ -9,7 +9,7 @@ mod streaming_sessions;
 mod transcription;
 
 pub use compute::ComputeMode;
-pub use models::{LocalModel, WhisperModel};
+pub use models::{CohereModel, CohereModelSize, CohereQuantization, LocalModel, WhisperModel};
 pub use transcription::ensure_gpu_runtime_available;
 
 use std::io::{self, Write};

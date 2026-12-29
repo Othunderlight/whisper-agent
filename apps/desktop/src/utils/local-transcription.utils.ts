@@ -22,7 +22,25 @@ export type LocalTinyAsrModel =
   | "tinyasr-tr-az"
   | "tinyasr-hi-mr-ur";
 
-export type LocalTranscriptionModel = LocalWhisperModel | LocalTinyAsrModel;
+export const LOCAL_COHERE_MODELS = [
+  "cohere-nano-q4-k-m",
+  "cohere-nano-q5-k-m",
+  "cohere-nano-q6-k",
+  "cohere-nano-q8-0",
+  "cohere-nano-bf16",
+  "cohere-2b-q4-k-m",
+  "cohere-2b-q5-k-m",
+  "cohere-2b-q6-k",
+  "cohere-2b-q8-0",
+  "cohere-2b-bf16",
+] as const;
+
+export type LocalCohereModel = (typeof LOCAL_COHERE_MODELS)[number];
+
+export type LocalTranscriptionModel =
+  | LocalWhisperModel
+  | LocalTinyAsrModel
+  | LocalCohereModel;
 
 export const LOCAL_WHISPER_MODELS: LocalWhisperModel[] = [
   "tiny",
@@ -51,6 +69,7 @@ export const LOCAL_TINYASR_MODELS: LocalTinyAsrModel[] = [
 export const LOCAL_TRANSCRIPTION_MODELS: LocalTranscriptionModel[] = [
   ...LOCAL_WHISPER_MODELS,
   ...LOCAL_TINYASR_MODELS,
+  ...LOCAL_COHERE_MODELS,
 ];
 
 export const DEFAULT_LOCAL_WHISPER_MODEL: LocalTranscriptionModel = "tiny";
@@ -104,6 +123,13 @@ export const normalizeLocalWhisperModel = (
 
   if (normalized && (LOCAL_TINYASR_MODELS as string[]).includes(normalized)) {
     return normalized as LocalTinyAsrModel;
+  }
+
+  if (
+    normalized &&
+    (LOCAL_COHERE_MODELS as readonly string[]).includes(normalized)
+  ) {
+    return normalized as LocalCohereModel;
   }
 
   return DEFAULT_LOCAL_WHISPER_MODEL;

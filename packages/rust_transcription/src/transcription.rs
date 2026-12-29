@@ -1,15 +1,18 @@
 use std::collections::HashMap;
-#[cfg(feature = "gpu")]
-use std::ffi::CStr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::compute::ComputeMode;
 use crate::models::{LocalModel, TINYASR_VAD_FILENAME};
 use serde::Serialize;
-use whisper_rs::{
-    FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperError,
+use transcribe_cpp::{
+    Backend, Device, DeviceType, Model, ModelOptions, RunExtension, RunOptions, SessionOptions,
+    Task, TimestampKind, TranscriptStyle, WhisperRunOptions,
 };
+
+const COHERE_LANGUAGES: [&str; 14] = [
+    "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
+];
 
 #[derive(Debug, Clone)]
 pub struct TranscriptionInput {
@@ -39,14 +42,14 @@ pub struct ComputeDevice {
 struct ResolvedDevice {
     id: String,
     name: String,
-    #[cfg(feature = "gpu")]
-    gpu_device: i32,
+    device: Device,
+    backend: Backend,
 }
 
 #[derive(Clone)]
 pub struct TranscriptionEngine {
     mode: ComputeMode,
-    context_cache: Arc<Mutex<HashMap<String, Arc<WhisperContext>>>>,
+    transcribe_cache: Arc<Mutex<HashMap<String, Model>>>,
     tinyasr_cache: Arc<Mutex<HashMap<String, Arc<tinyasr::Models>>>>,
     load_lock: Arc<Mutex<()>>,
 }
@@ -55,7 +58,7 @@ impl TranscriptionEngine {
     pub fn new(mode: ComputeMode) -> Self {
         Self {
             mode,
-            context_cache: Arc::new(Mutex::new(HashMap::new())),
+            transcribe_cache: Arc::new(Mutex::new(HashMap::new())),
             tinyasr_cache: Arc::new(Mutex::new(HashMap::new())),
             load_lock: Arc::new(Mutex::new(())),
         }
@@ -122,50 +125,18 @@ impl TranscriptionEngine {
         }
 
         let device = self.resolve_device_blocking(input.device_id.as_deref())?;
-        let context = self.context_for_model(&input.model_path, &device)?;
-        let mut state = context
-            .create_state()
-            .map_err(|err| format!("failed to create whisper state: {err}"))?;
-
-        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-        params.set_translate(false);
-        params.set_print_special(false);
-        params.set_print_progress(false);
-        params.set_print_realtime(false);
-        params.set_print_timestamps(false);
-        params.set_no_context(true);
-
-        if let Some(language) = input
-            .language
-            .as_deref()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-        {
-            params.set_language(Some(language));
-        }
-
-        if let Some(prompt) = input
-            .initial_prompt
-            .as_deref()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-        {
-            let sanitized: String = prompt.chars().filter(|ch| *ch != '\0').collect();
-            if !sanitized.is_empty() {
-                params.set_initial_prompt(&sanitized);
-            }
-        }
-
-        state
-            .full(params, &processed)
-            .map_err(|err| format!("failed to run whisper inference: {err}"))?;
-
-        let text = collect_transcription(&state)?;
-        let inference_device = device.name.clone();
+        let model = self.model_for_path(input.model, &input.model_path, &device)?;
+        let mut session = model
+            .session_with(&SessionOptions::default())
+            .map_err(|err| format!("failed to create transcription state: {err}"))?;
+        let options = build_run_options(&input)?;
+        let transcript = session
+            .run(&processed, &options)
+            .map_err(|err| format!("failed to run inference: {err}"))?;
 
         Ok(TranscriptionOutput {
-            text,
-            inference_device,
+            text: transcript.text.trim().to_string(),
+            inference_device: device.name.clone(),
         })
     }
 
@@ -272,26 +243,33 @@ impl TranscriptionEngine {
             return self.tinyasr_for_model(model_path).map(|_| true);
         }
 
-        let device = self.resolve_device_blocking(None)?;
-        self.context_for_model(model_path, &device)
-            .map(|_| true)
+        Model::load_with(
+            model_path,
+            &ModelOptions {
+                metadata_only: true,
+                ..Default::default()
+            },
+        )
+        .map(|_| true)
+        .map_err(|err| format!("failed to validate transcription model: {err}"))
     }
 
-    fn context_for_model(
+    fn model_for_path(
         &self,
+        model: LocalModel,
         model_path: &Path,
         device: &ResolvedDevice,
-    ) -> Result<Arc<WhisperContext>, String> {
+    ) -> Result<Model, String> {
         let model_key = model_path
             .to_str()
             .ok_or_else(|| "model path is not valid UTF-8".to_string())?
             .to_string();
-        let key = format!("{model_key}#{}", device.id);
+        let key = format!("{model_key}#{}#{}", model.as_slug(), device.id);
 
         if let Some(existing) = self
-            .context_cache
+            .transcribe_cache
             .lock()
-            .map_err(|_| "context cache lock poisoned".to_string())?
+            .map_err(|_| "transcription model cache lock poisoned".to_string())?
             .get(&key)
             .cloned()
         {
@@ -304,53 +282,28 @@ impl TranscriptionEngine {
             .map_err(|_| "model load lock poisoned".to_string())?;
 
         if let Some(existing) = self
-            .context_cache
+            .transcribe_cache
             .lock()
-            .map_err(|_| "context cache lock poisoned".to_string())?
+            .map_err(|_| "transcription model cache lock poisoned".to_string())?
             .get(&key)
             .cloned()
         {
             return Ok(existing);
         }
 
-        let params = self.context_params(device)?;
-        let context = WhisperContext::new_with_params(&model_key, params)
-            .map_err(|err| format!("failed to initialize whisper context: {err}"))?;
-
-        let context = Arc::new(context);
+        let options = ModelOptions {
+            backend: device.backend,
+            device: Some(device.device.clone()),
+            ..Default::default()
+        };
+        let loaded = Model::load_with(model_path, &options)
+            .map_err(|err| format!("failed to initialize transcription context: {err}"))?;
         let mut cache = self
-            .context_cache
+            .transcribe_cache
             .lock()
-            .map_err(|_| "context cache lock poisoned".to_string())?;
+            .map_err(|_| "transcription model cache lock poisoned".to_string())?;
 
-        Ok(cache.entry(key).or_insert_with(|| context.clone()).clone())
-    }
-
-    fn context_params(
-        &self,
-        device: &ResolvedDevice,
-    ) -> Result<WhisperContextParameters<'_>, String> {
-        let mut params = WhisperContextParameters::default();
-        match self.mode {
-            ComputeMode::Cpu => {
-                let _ = device;
-                params.use_gpu(false);
-                Ok(params)
-            }
-            ComputeMode::Gpu => {
-                #[cfg(feature = "gpu")]
-                {
-                    params.use_gpu(true);
-                    params.gpu_device(device.gpu_device);
-                    Ok(params)
-                }
-
-                #[cfg(not(feature = "gpu"))]
-                {
-                    Err("gpu mode requested but binary was built without gpu feature".to_string())
-                }
-            }
-        }
+        Ok(cache.entry(key).or_insert(loaded).clone())
     }
 
     fn list_devices_blocking(&self) -> Result<Vec<ComputeDevice>, String> {
@@ -377,70 +330,131 @@ impl TranscriptionEngine {
         &self,
         requested_device_id: Option<&str>,
     ) -> Result<ResolvedDevice, String> {
-        let devices = self.list_devices_blocking()?;
-        if devices.is_empty() {
-            return Err(format!("no {} devices available", self.mode.as_str()));
-        }
-
-        let selected = if let Some(device_id) = requested_device_id
+        let requested_device_id = requested_device_id
             .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            devices
-                .into_iter()
-                .find(|device| device.id == device_id)
-                .ok_or_else(|| format!("unsupported deviceId '{device_id}'"))?
-        } else {
-            devices
-                .into_iter()
-                .next()
-                .expect("checked non-empty devices")
-        };
+            .filter(|value| !value.is_empty());
 
         match self.mode {
             ComputeMode::Cpu => {
-                #[cfg(feature = "gpu")]
-                {
-                    Ok(ResolvedDevice {
-                        id: selected.id,
-                        name: selected.name,
-                        gpu_device: 0,
-                    })
+                if let Some(device_id) = requested_device_id {
+                    if device_id != "cpu:0" {
+                        return Err(format!("unsupported deviceId '{device_id}'"));
+                    }
                 }
 
-                #[cfg(not(feature = "gpu"))]
-                {
-                    Ok(ResolvedDevice {
-                        id: selected.id,
-                        name: selected.name,
-                    })
-                }
+                let device = transcribe_cpp::devices()
+                    .into_iter()
+                    .find(|device| device.device_type == DeviceType::Cpu)
+                    .ok_or_else(|| "no CPU device available".to_string())?;
+
+                Ok(ResolvedDevice {
+                    id: "cpu:0".to_string(),
+                    name: "CPU".to_string(),
+                    device,
+                    backend: Backend::Cpu,
+                })
             }
             ComputeMode::Gpu => {
                 #[cfg(feature = "gpu")]
                 {
-                    let (_, index) = selected
-                        .id
-                        .split_once(':')
-                        .ok_or_else(|| format!("invalid gpu device id '{}'", selected.id))?;
-                    let gpu_device = index
-                        .parse::<i32>()
-                        .map_err(|_| format!("invalid gpu device id '{}'", selected.id))?;
+                    let devices = list_gpu_device_entries();
+                    if devices.is_empty() {
+                        return Err(format!("no {} devices available", self.mode.as_str()));
+                    }
+
+                    let (compute_device, device) = if let Some(device_id) = requested_device_id {
+                        devices
+                            .into_iter()
+                            .find(|(compute, _)| compute.id == device_id)
+                            .ok_or_else(|| format!("unsupported deviceId '{device_id}'"))?
+                    } else {
+                        devices
+                            .into_iter()
+                            .next()
+                            .expect("checked non-empty devices")
+                    };
+                    let backend = backend_for_device(&device);
 
                     Ok(ResolvedDevice {
-                        id: selected.id,
-                        name: selected.name,
-                        gpu_device,
+                        id: compute_device.id,
+                        name: compute_device.name,
+                        device,
+                        backend,
                     })
                 }
 
                 #[cfg(not(feature = "gpu"))]
                 {
+                    let _ = requested_device_id;
                     Err("gpu mode requested but binary was built without gpu feature".to_string())
                 }
             }
         }
     }
+}
+
+fn build_run_options(input: &TranscriptionInput) -> Result<RunOptions, String> {
+    let language = requested_language(input.language.as_deref());
+    let mut options = RunOptions {
+        task: Task::Transcribe,
+        timestamps: TimestampKind::None,
+        transcript_style: TranscriptStyle::Default,
+        language: language.clone(),
+        ..Default::default()
+    };
+
+    match input.model {
+        LocalModel::Cohere(_) => {
+            options.transcript_style = TranscriptStyle::Clean;
+            options.language = resolve_cohere_language(language.as_deref())?;
+        }
+        LocalModel::Whisper(_) => {
+            if let Some(prompt) = sanitize_prompt(input.initial_prompt.as_deref()) {
+                options.family = Some(RunExtension::Whisper(WhisperRunOptions {
+                    initial_prompt: Some(prompt),
+                    ..Default::default()
+                }));
+            }
+        }
+        LocalModel::TinyAsr(_) => {
+            return Err("tinyasr does not use transcribe runtime".to_string());
+        }
+    }
+
+    Ok(options)
+}
+
+fn requested_language(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("auto"))
+        .map(str::to_string)
+}
+
+fn resolve_cohere_language(requested: Option<&str>) -> Result<Option<String>, String> {
+    let Some(requested) = requested else {
+        return Ok(None);
+    };
+
+    let normalized = requested.to_ascii_lowercase().replace('_', "-");
+    let base = normalized.split('-').next().unwrap_or_default();
+    if base.is_empty() || base == "auto" {
+        return Ok(None);
+    }
+
+    if COHERE_LANGUAGES.contains(&base) {
+        return Ok(Some(base.to_string()));
+    }
+
+    Err(format!(
+        "unsupported language '{requested}' for Cohere Transcribe 2.0; supported languages: {}",
+        COHERE_LANGUAGES.join(", ")
+    ))
+}
+
+fn sanitize_prompt(value: Option<&str>) -> Option<String> {
+    let prompt: String = value?.trim().chars().filter(|ch| *ch != '\0').collect();
+    (!prompt.is_empty()).then_some(prompt)
 }
 
 fn resolve_tinyasr_language(
@@ -474,33 +488,6 @@ fn resolve_tinyasr_language(
     });
 
     Ok(matching.unwrap_or(first).to_string())
-}
-
-fn collect_transcription(state: &whisper_rs::WhisperState) -> Result<String, String> {
-    let mut transcript = String::new();
-
-    for segment in state.as_iter() {
-        let piece = match segment.to_str() {
-            Ok(value) => value.trim().to_string(),
-            Err(WhisperError::InvalidUtf8 { .. }) => segment
-                .to_str_lossy()
-                .map(|value| value.trim().to_string())
-                .unwrap_or_default(),
-            Err(err) => return Err(format!("failed to read whisper segment: {err}")),
-        };
-
-        if piece.is_empty() {
-            continue;
-        }
-
-        if !transcript.is_empty() {
-            transcript.push(' ');
-        }
-
-        transcript.push_str(&piece);
-    }
-
-    Ok(transcript.trim().to_string())
 }
 
 fn resample_to_16khz(samples: &[f32], sample_rate: u32) -> Vec<f32> {
@@ -539,7 +526,82 @@ fn resample_to_16khz(samples: &[f32], sample_rate: u32) -> Vec<f32> {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_tinyasr_language;
+    use std::path::PathBuf;
+
+    use crate::models::{CohereModel, CohereModelSize, CohereQuantization, LocalModel};
+
+    use super::{
+        build_run_options, requested_language, resolve_cohere_language, resolve_tinyasr_language,
+        TranscriptionInput,
+    };
+
+    fn test_input(model: LocalModel) -> TranscriptionInput {
+        TranscriptionInput {
+            model,
+            model_path: PathBuf::from("model"),
+            samples: Vec::new(),
+            sample_rate: 16_000,
+            language: Some("en".to_string()),
+            initial_prompt: Some("Glossary".to_string()),
+            device_id: None,
+        }
+    }
+
+    #[test]
+    fn cohere_run_options_use_clean_style_and_ignore_prompt() {
+        let input = test_input(LocalModel::Cohere(CohereModel::new(
+            CohereModelSize::Nano,
+            CohereQuantization::Q4KM,
+        )));
+        let options = build_run_options(&input).expect("options should build");
+        assert_eq!(
+            options.transcript_style,
+            transcribe_cpp::TranscriptStyle::Clean
+        );
+        assert_eq!(options.language.as_deref(), Some("en"));
+        assert!(options.family.is_none());
+    }
+
+    #[test]
+    fn whisper_run_options_keep_prompt() {
+        let input = test_input(LocalModel::Whisper(crate::models::WhisperModel::Tiny));
+        let options = build_run_options(&input).expect("options should build");
+        assert_eq!(
+            options.transcript_style,
+            transcribe_cpp::TranscriptStyle::Default
+        );
+        let Some(transcribe_cpp::RunExtension::Whisper(whisper)) = options.family else {
+            panic!("expected whisper prompt extension");
+        };
+        assert_eq!(whisper.initial_prompt.as_deref(), Some("Glossary"));
+    }
+
+    #[test]
+    fn cohere_language_resolution() {
+        assert_eq!(
+            resolve_cohere_language(Some("en")),
+            Ok(Some("en".to_string()))
+        );
+        assert_eq!(
+            resolve_cohere_language(Some("pt-BR")),
+            Ok(Some("pt".to_string()))
+        );
+        assert_eq!(
+            resolve_cohere_language(Some("zh_CN")),
+            Ok(Some("zh".to_string()))
+        );
+        assert_eq!(resolve_cohere_language(Some("auto")), Ok(None));
+        assert_eq!(resolve_cohere_language(None), Ok(None));
+        assert!(resolve_cohere_language(Some("ru")).is_err());
+    }
+
+    #[test]
+    fn requested_language_ignores_auto() {
+        assert_eq!(requested_language(Some("auto")), None);
+        assert_eq!(requested_language(Some(" en ")), Some("en".to_string()));
+        assert_eq!(requested_language(Some("")), None);
+        assert_eq!(requested_language(None), None);
+    }
 
     #[test]
     fn tinyasr_language_resolution() {
@@ -585,71 +647,70 @@ pub fn ensure_gpu_runtime_available() -> Result<(), String> {
 
 #[cfg(feature = "gpu")]
 fn list_gpu_devices() -> Result<Vec<ComputeDevice>, String> {
-    let mut devices = Vec::new();
+    Ok(list_gpu_device_entries()
+        .into_iter()
+        .map(|(device, _)| device)
+        .collect())
+}
+
+#[cfg(feature = "gpu")]
+fn list_gpu_device_entries() -> Vec<(ComputeDevice, Device)> {
+    let mut entries = Vec::new();
     let mut gpu_index = 0usize;
 
-    for index in 0..unsafe { whisper_rs::whisper_rs_sys::ggml_backend_dev_count() } {
-        let device = unsafe { whisper_rs::whisper_rs_sys::ggml_backend_dev_get(index) };
-        if device.is_null() {
+    for device in transcribe_cpp::devices() {
+        if !matches!(device.device_type, DeviceType::Gpu | DeviceType::Igpu) {
             continue;
         }
 
-        let device_type = unsafe { whisper_rs::whisper_rs_sys::ggml_backend_dev_type(device) };
-        if device_type
-            != whisper_rs::whisper_rs_sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_GPU
-        {
-            continue;
-        }
-
-        devices.push(ComputeDevice {
-            id: format!("gpu:{gpu_index}"),
-            name: describe_gpu_device(device),
-        });
+        entries.push((
+            ComputeDevice {
+                id: format!("gpu:{gpu_index}"),
+                name: describe_device(&device),
+            },
+            device,
+        ));
         gpu_index += 1;
     }
 
-    Ok(devices)
+    entries
 }
 
 #[cfg(feature = "gpu")]
-fn describe_gpu_device(device: whisper_rs::whisper_rs_sys::ggml_backend_dev_t) -> String {
-    let description = unsafe {
-        c_string(whisper_rs::whisper_rs_sys::ggml_backend_dev_description(device))
-    };
-    let name = unsafe { c_string(whisper_rs::whisper_rs_sys::ggml_backend_dev_name(device)) };
-    let backend = unsafe {
-        let registry = whisper_rs::whisper_rs_sys::ggml_backend_dev_backend_reg(device);
-        if registry.is_null() {
-            None
-        } else {
-            c_string(whisper_rs::whisper_rs_sys::ggml_backend_reg_name(registry))
-        }
-    };
-
-    let label = description
-        .filter(|value| !value.is_empty())
-        .or(name)
-        .unwrap_or_else(|| "GPU".to_string());
-
-    match backend {
-        Some(backend_name)
-            if !backend_name.is_empty() && !backend_name.eq_ignore_ascii_case(&label) =>
-        {
-            format!("{label} ({backend_name})")
-        }
-        _ => label,
+fn backend_for_device(device: &Device) -> Backend {
+    match device.kind.trim().to_ascii_lowercase().as_str() {
+        "metal" => Backend::Metal,
+        "vulkan" => Backend::Vulkan,
+        "cuda" => Backend::Cuda,
+        "rocm" => Backend::Rocm,
+        _ => Backend::Auto,
     }
 }
 
 #[cfg(feature = "gpu")]
-unsafe fn c_string(ptr: *const std::os::raw::c_char) -> Option<String> {
-    if ptr.is_null() {
-        return None;
-    }
+fn describe_device(device: &Device) -> String {
+    let description = device.description.trim();
+    let name = device.name.trim();
+    let label = if !description.is_empty() {
+        description
+    } else if !name.is_empty() {
+        name
+    } else {
+        "GPU"
+    };
 
-    CStr::from_ptr(ptr)
-        .to_str()
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
+    let kind = device.kind.trim();
+    let backend = match kind.to_ascii_lowercase().as_str() {
+        "metal" => "Metal",
+        "vulkan" => "Vulkan",
+        "cuda" => "CUDA",
+        "rocm" => "ROCm",
+        _ => kind,
+    };
+
+    if backend.is_empty() || backend.eq_ignore_ascii_case(label) {
+        label.to_string()
+    } else {
+        format!("{label} ({backend})")
+    }
 }

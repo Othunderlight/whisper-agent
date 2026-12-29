@@ -1,6 +1,6 @@
 # rust_transcription
 
-Rust sidecar service for local Whisper transcription in Ryōiki Tenkai.
+Rust sidecar service for local Whisper, Cohere Transcribe 2.0 and tinyasr transcription in Ryōiki Tenkai.
 
 It exposes one REST interface for both CPU and GPU binaries:
 
@@ -15,9 +15,14 @@ It exposes one REST interface for both CPU and GPU binaries:
 - `POST /v1/transcriptions/sessions/{sessionId}/finalize`
 - `DELETE /v1/transcriptions/sessions/{sessionId}`
 
-Supported models: Whisper (`tiny`, `base`, `small`, `medium`, `large`, `turbo`, `hindi2hinglish`) and tinyasr (`tinyasr-en-ru-uk`, `tinyasr-en-es-it-pt`, `tinyasr-uz`, `tinyasr-en-fa`, `tinyasr-en-km`, `tinyasr-ar`, `tinyasr-id-ms`, `tinyasr-fr-de`, `tinyasr-zh`, `tinyasr-tr-az`, `tinyasr-hi-mr-ur`).
+Supported models:
+- Whisper: `tiny`, `base`, `small`, `medium`, `large`, `turbo`, `hindi2hinglish`
+- tinyasr: `tinyasr-en-ru-uk`, `tinyasr-en-es-it-pt`, `tinyasr-uz`, `tinyasr-en-fa`, `tinyasr-en-km`, `tinyasr-ar`, `tinyasr-id-ms`, `tinyasr-fr-de`, `tinyasr-zh`, `tinyasr-tr-az`, `tinyasr-hi-mr-ur`
+- Cohere Transcribe 2.0 Nano and 2B: `cohere-{nano,2b}-{q4-k-m,q5-k-m,q6-k,q8-0,bf16}`
 
 tinyasr models download `silero_vad.onnx.gz` next to the recognizer and gunzip both files into a per-model folder. tinyasr runs on the CPU only, on both the CPU and GPU binaries.
+
+Cohere models use the Vulkan backend on GPU binaries (Metal on macOS) and the CPU backend otherwise. Cohere supports 14 languages (`ar`, `de`, `el`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pl`, `pt`, `vi`, `zh`).
 
 ## Build
 
@@ -28,6 +33,8 @@ cargo build --manifest-path packages/rust_transcription/Cargo.toml --release --b
 cargo build --manifest-path packages/rust_transcription/Cargo.toml --release --bin rust-transcription-gpu --features gpu,gpu-metal   # macOS
 cargo build --manifest-path packages/rust_transcription/Cargo.toml --release --bin rust-transcription-gpu --features gpu,gpu-vulkan  # Linux/Windows
 ```
+
+Linux Vulkan builds require Vulkan headers, `glslc`, and the SPIRV-Headers CMake package (for example `spirv-headers-devel` on Fedora, `spirv-headers` on Debian/Ubuntu/Arch, or the LunarG Vulkan SDK).
 
 ## Run
 
@@ -104,7 +111,7 @@ active download is running for that model.
 
 ### `GET /v1/models/{model}/status?validate=true`
 
-Returns whether model file exists and whether Whisper can load it.
+Returns whether model file exists and whether the transcription runtime can load it.
 
 Response:
 

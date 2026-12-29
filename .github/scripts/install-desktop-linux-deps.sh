@@ -23,6 +23,7 @@ sudo dnf install -y \
   vulkan-loader-devel \
   vulkan-tools \
   shaderc \
+  spirv-headers-devel \
   wtype \
   patchelf \
   rpm-build \

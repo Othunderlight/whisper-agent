@@ -38,6 +38,7 @@ install_with_apt() {
     libclang-dev \
     libxdo-dev \
     glslang-tools \
+    spirv-headers \
     dbus \
     dbus-x11
 }
@@ -104,19 +105,22 @@ install_gpu_prereqs() {
     sudo pacman -Syu --needed \
       vulkan-icd-loader \
       vulkan-tools \
-      shaderc
+      shaderc \
+      spirv-headers
   elif command_exists dnf; then
     sudo dnf install -y \
       vulkan-loader-devel \
       vulkan-tools \
-      shaderc
+      shaderc \
+      spirv-headers-devel
   elif command_exists zypper; then
     sudo zypper install -y \
       vulkan-devel \
       vulkan-tools \
-      shaderc
+      shaderc \
+      spirv-headers-devel
   else
-    echo "[WARN] Unable to auto-install Vulkan dependencies; please install libvulkan headers, shaderc (glslc), and the Vulkan loader manually." >&2
+    echo "[WARN] Unable to auto-install Vulkan dependencies; please install libvulkan headers, shaderc (glslc), SPIRV-Headers, and the Vulkan loader manually." >&2
     return 1
   fi
 }

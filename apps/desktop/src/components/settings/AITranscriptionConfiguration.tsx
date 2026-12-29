@@ -148,6 +148,56 @@ const MODEL_OPTIONS: ModelOption[] = [
     label: "tinyasr Hindi/Marathi/Urdu (30 MB)",
     helper: "Small and fast; Hindi, Marathi and Urdu",
   },
+  {
+    value: "cohere-nano-q4-k-m",
+    label: "Cohere Transcribe 2.0 Nano Q4_K_M (335 MB)",
+    helper: "Fast multilingual (14 languages), lowest memory",
+  },
+  {
+    value: "cohere-nano-q5-k-m",
+    label: "Cohere Transcribe 2.0 Nano Q5_K_M (386 MB)",
+    helper: "Fast multilingual (14 languages), balanced quality",
+  },
+  {
+    value: "cohere-nano-q6-k",
+    label: "Cohere Transcribe 2.0 Nano Q6_K (421 MB)",
+    helper: "Fast multilingual (14 languages), higher quality",
+  },
+  {
+    value: "cohere-nano-q8-0",
+    label: "Cohere Transcribe 2.0 Nano Q8_0 (528 MB)",
+    helper: "Fast multilingual (14 languages), near-lossless",
+  },
+  {
+    value: "cohere-nano-bf16",
+    label: "Cohere Transcribe 2.0 Nano BF16 (942 MB)",
+    helper: "Fast multilingual (14 languages), unquantized",
+  },
+  {
+    value: "cohere-2b-q4-k-m",
+    label: "Cohere Transcribe 2.0 2B Q4_K_M (1.4 GB)",
+    helper: "Higher accuracy multilingual (14 languages), lowest memory",
+  },
+  {
+    value: "cohere-2b-q5-k-m",
+    label: "Cohere Transcribe 2.0 2B Q5_K_M (1.66 GB)",
+    helper: "Higher accuracy multilingual (14 languages), balanced quality",
+  },
+  {
+    value: "cohere-2b-q6-k",
+    label: "Cohere Transcribe 2.0 2B Q6_K (1.84 GB)",
+    helper: "Higher accuracy multilingual (14 languages), higher quality",
+  },
+  {
+    value: "cohere-2b-q8-0",
+    label: "Cohere Transcribe 2.0 2B Q8_0 (2.35 GB)",
+    helper: "Higher accuracy multilingual (14 languages), near-lossless",
+  },
+  {
+    value: "cohere-2b-bf16",
+    label: "Cohere Transcribe 2.0 2B BF16 (4.34 GB)",
+    helper: "Highest accuracy multilingual (14 languages), unquantized",
+  },
 ];
 
 const formatDownloadProgress = (

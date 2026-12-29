@@ -21,6 +21,14 @@ describe("local-transcription-sidecar manager helpers", () => {
     expect(normalizeLocalWhisperModel("large-turbo")).toBe("turbo");
     expect(normalizeLocalWhisperModel("large-v3")).toBe("large");
     expect(normalizeLocalWhisperModel("large")).toBe("large");
+    expect(normalizeLocalWhisperModel("cohere-nano-q4-k-m")).toBe(
+      "cohere-nano-q4-k-m",
+    );
+    expect(normalizeLocalWhisperModel("cohere-nano-bf16")).toBe(
+      "cohere-nano-bf16",
+    );
+    expect(normalizeLocalWhisperModel("cohere-2b-q8-0")).toBe("cohere-2b-q8-0");
+    expect(normalizeLocalWhisperModel("cohere-2b-bf16")).toBe("cohere-2b-bf16");
   });
 
   it("defaults unknown model values to tiny", () => {
