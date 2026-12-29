@@ -194,39 +194,60 @@ export const buildTranscriptExportFileName = (
   return `${base}.${extension}`;
 };
 
-export const decodeAudioFileToMono = async (
-  file: File,
-): Promise<{ samples: Float32Array; sampleRate: number }> => {
-  let context: AudioContext;
-  try {
-    context = new AudioContext({ sampleRate: 16_000 });
-  } catch {
-    context = new AudioContext();
+export const formatMediaDuration = (durationMs: number): string => {
+  const totalSeconds = Math.max(0, Math.round(durationMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+
+  if (hours > 0) {
+    return `${hours}:${padNumber(minutes, 2)}:${padNumber(seconds, 2)}`;
   }
 
-  try {
-    const audioBuffer = await context.decodeAudioData(await file.arrayBuffer());
-    const channelCount = Math.max(1, audioBuffer.numberOfChannels);
-    const samples = new Float32Array(audioBuffer.length);
+  return `${minutes}:${padNumber(seconds, 2)}`;
+};
 
-    for (let channel = 0; channel < channelCount; channel += 1) {
-      const data = audioBuffer.getChannelData(channel);
-      for (let index = 0; index < data.length; index += 1) {
-        samples[index] = (samples[index] ?? 0) + (data[index] ?? 0);
-      }
-    }
+export const formatElapsedDuration = (elapsedMs: number): string => {
+  const totalTenths = Math.max(0, Math.floor(elapsedMs / 100));
+  const tenths = totalTenths % 10;
+  const totalSeconds = Math.floor(totalTenths / 10);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
 
-    if (channelCount > 1) {
-      for (let index = 0; index < samples.length; index += 1) {
-        samples[index] = (samples[index] ?? 0) / channelCount;
-      }
-    }
-
-    return {
-      samples,
-      sampleRate: audioBuffer.sampleRate,
-    };
-  } finally {
-    await context.close().catch(() => undefined);
+  if (hours > 0) {
+    return `${hours}:${padNumber(minutes, 2)}:${padNumber(seconds, 2)}.${tenths}`;
   }
+
+  return `${minutes}:${padNumber(seconds, 2)}.${tenths}`;
+};
+
+export const calculateRealtimeMultiplier = (
+  mediaDurationMs: number,
+  elapsedMs: number,
+): number | null => {
+  if (
+    !Number.isFinite(mediaDurationMs) ||
+    !Number.isFinite(elapsedMs) ||
+    mediaDurationMs <= 0 ||
+    elapsedMs <= 0
+  ) {
+    return null;
+  }
+
+  const multiplier = mediaDurationMs / elapsedMs;
+  return Number.isFinite(multiplier) ? multiplier : null;
+};
+
+export const formatRealtimeMultiplier = (multiplier: number | null): string => {
+  if (multiplier === null) {
+    return "";
+  }
+  if (multiplier >= 100) {
+    return `${Math.round(multiplier)}×`;
+  }
+  if (multiplier >= 10) {
+    return `${multiplier.toFixed(1)}×`;
+  }
+  return `${multiplier.toFixed(2)}×`;
 };

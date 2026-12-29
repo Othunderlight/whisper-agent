@@ -1604,6 +1604,155 @@ fn path_to_string(path: &std::path::Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaFileInfo {
+    pub path: String,
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub duration_ms: u64,
+}
+
+#[tauri::command]
+pub async fn pick_media_file() -> Result<Option<String>, String> {
+    let audio_extensions = ["wav", "mp3", "m4a", "aac", "flac", "ogg", "opus"];
+    let video_extensions = [
+        "mp4", "mov", "mkv", "webm", "avi", "m4v", "mpg", "mpeg", "ts", "mts", "m2ts",
+    ];
+    let file = rfd::AsyncFileDialog::new()
+        .add_filter("Audio", &audio_extensions)
+        .add_filter("Video", &video_extensions)
+        .pick_file()
+        .await;
+    Ok(file.map(|handle| path_to_string(handle.path())))
+}
+
+#[tauri::command]
+pub async fn probe_media_file(path: String) -> Result<MediaFileInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || probe_media_file_sync(&path))
+        .await
+        .map_err(|err| format!("Failed to inspect media file: {err}"))?
+}
+
+fn probe_media_file_sync(path: &str) -> Result<MediaFileInfo, String> {
+    let source = Path::new(path);
+    let metadata = std::fs::metadata(source)
+        .map_err(|err| format!("Unable to read the selected file: {err}"))?;
+    if !metadata.is_file() {
+        return Err("The selected path is not a file.".to_string());
+    }
+
+    let output = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+        ])
+        .arg(source)
+        .output()
+        .map_err(|err| format!("ffprobe is required to inspect media files: {err}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "Unable to inspect media file: {}",
+            stderr.trim()
+        ));
+    }
+
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|err| format!("Unable to parse media probe output: {err}"))?;
+    let streams = value
+        .get("streams")
+        .and_then(|streams| streams.as_array())
+        .ok_or_else(|| "The selected file has no media streams.".to_string())?;
+    let has_audio = streams.iter().any(|stream| {
+        stream.get("codec_type").and_then(|value| value.as_str()) == Some("audio")
+    });
+    if !has_audio {
+        return Err("The selected file has no audio track.".to_string());
+    }
+
+    let duration_seconds = value
+        .get("format")
+        .and_then(|format| format.get("duration"))
+        .and_then(|value| value.as_str())
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .or_else(|| {
+            streams.iter().find_map(|stream| {
+                stream
+                    .get("duration")
+                    .and_then(|value| value.as_str())
+                    .and_then(|value| value.parse::<f64>().ok())
+                    .filter(|value| value.is_finite() && *value > 0.0)
+            })
+        })
+        .ok_or_else(|| "Unable to determine the media duration.".to_string())?;
+
+    let file_name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("media")
+        .to_string();
+
+    Ok(MediaFileInfo {
+        path: path.to_string(),
+        file_name,
+        size_bytes: metadata.len(),
+        duration_ms: (duration_seconds * 1000.0).round().max(1.0) as u64,
+    })
+}
+
+#[tauri::command]
+pub async fn extract_media_audio(path: String) -> Result<tauri::ipc::Response, String> {
+    let bytes = tauri::async_runtime::spawn_blocking(move || extract_media_audio_sync(&path))
+        .await
+        .map_err(|err| format!("Failed to extract media audio: {err}"))??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+fn extract_media_audio_sync(path: &str) -> Result<Vec<u8>, String> {
+    let output = std::process::Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-i",
+            path,
+            "-vn",
+            "-map",
+            "0:a:0",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-acodec",
+            "pcm_f32le",
+            "-f",
+            "f32le",
+            "pipe:1",
+        ])
+        .output()
+        .map_err(|err| format!("ffmpeg is required to decode audio and video files: {err}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "Unable to extract audio from the selected file: {}",
+            stderr.trim()
+        ));
+    }
+    if output.stdout.is_empty() {
+        return Err("The selected file did not produce any audio samples.".to_string());
+    }
+    if output.stdout.len() % std::mem::size_of::<f32>() != 0 {
+        return Err("Decoded audio data has an unexpected length.".to_string());
+    }
+    Ok(output.stdout)
+}
+
 #[tauri::command]
 pub async fn save_text_file(
     suggested_name: String,

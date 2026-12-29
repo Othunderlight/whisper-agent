@@ -8,9 +8,9 @@ import {
   buildMarkdownTranscript,
   buildSrt,
   buildTranscriptExportFileName,
-  decodeAudioFileToMono,
   groupTranscriptWords,
 } from "../utils/cohere-transcription.utils";
+import type { CohereMediaFile } from "../state/cohere-transcription.state";
 import {
   getTranscriptionSidecarDeviceId,
   isCohereModel,
@@ -22,6 +22,9 @@ import { getAppState, produceAppState } from "../store";
 import { showErrorSnackbar, showSnackbar } from "./app.actions";
 
 const SAVE_TEXT_FILE_COMMAND = "save_text_file";
+const PICK_MEDIA_FILE_COMMAND = "pick_media_file";
+const PROBE_MEDIA_FILE_COMMAND = "probe_media_file";
+const EXTRACT_MEDIA_AUDIO_COMMAND = "extract_media_audio";
 
 const isModelSelectable = (
   status: LocalSidecarModelStatus | undefined,
@@ -118,14 +121,69 @@ export const setCohereWordsPerCue = (wordsPerCue: number): void => {
   });
 };
 
-export const resetCohereTranscriptionResult = (): void => {
+export const selectCohereMediaFile = async (
+  path: string | null,
+): Promise<void> => {
+  const current = getAppState().cohereTranscription;
+  if (current.transcribing || current.mediaLoading) {
+    return;
+  }
+
+  if (!path) {
+    produceAppState((draft) => {
+      draft.cohereTranscription.selectedMedia = null;
+      draft.cohereTranscription.result = null;
+      draft.cohereTranscription.error = null;
+    });
+    return;
+  }
+
   produceAppState((draft) => {
+    draft.cohereTranscription.mediaLoading = true;
     draft.cohereTranscription.result = null;
     draft.cohereTranscription.error = null;
   });
+
+  try {
+    const media = await invoke<CohereMediaFile>(PROBE_MEDIA_FILE_COMMAND, {
+      path,
+    });
+    produceAppState((draft) => {
+      draft.cohereTranscription.selectedMedia = media;
+    });
+  } catch (error) {
+    const message = toErrorMessage(error);
+    produceAppState((draft) => {
+      draft.cohereTranscription.selectedMedia = null;
+      draft.cohereTranscription.error = message;
+    });
+    showErrorSnackbar(`Unable to load media file: ${message}`);
+  } finally {
+    produceAppState((draft) => {
+      draft.cohereTranscription.mediaLoading = false;
+    });
+  }
 };
 
-export const transcribeCohereFile = async (file: File): Promise<void> => {
+export const pickCohereMediaFile = async (): Promise<void> => {
+  if (
+    getAppState().cohereTranscription.mediaLoading ||
+    getAppState().cohereTranscription.transcribing
+  ) {
+    return;
+  }
+
+  try {
+    const path = await invoke<string | null>(PICK_MEDIA_FILE_COMMAND);
+    if (path) {
+      await selectCohereMediaFile(path);
+    }
+  } catch (error) {
+    showErrorSnackbar(`Unable to choose media file: ${toErrorMessage(error)}`);
+  }
+};
+
+export const transcribeCohereMedia = async (): Promise<void> => {
   const state = getAppState();
   const cohereState = state.cohereTranscription;
   if (cohereState.transcribing) {
@@ -138,42 +196,57 @@ export const transcribeCohereFile = async (file: File): Promise<void> => {
     return;
   }
 
+  const media = cohereState.selectedMedia;
+  if (!media) {
+    showErrorSnackbar("Choose an audio or video file before transcribing.");
+    return;
+  }
+
   const { device } = state.settings.aiTranscription;
   const preferGpu = isGpuPreferredTranscriptionDevice(device);
   const deviceId = getTranscriptionSidecarDeviceId(device);
   const { language, transcriptStyle } = cohereState;
+  const startedAtMs = Date.now();
 
   produceAppState((draft) => {
     draft.cohereTranscription.transcribing = true;
+    draft.cohereTranscription.transcribeStartedAtMs = startedAtMs;
     draft.cohereTranscription.result = null;
     draft.cohereTranscription.error = null;
   });
 
   try {
-    const decoded = await decodeAudioFileToMono(file);
-    if (decoded.samples.length === 0) {
-      throw new Error("The selected audio file contains no samples.");
+    const audioBuffer = await invoke<ArrayBuffer>(EXTRACT_MEDIA_AUDIO_COMMAND, {
+      path: media.path,
+    });
+    if (!(audioBuffer instanceof ArrayBuffer) || audioBuffer.byteLength === 0) {
+      throw new Error("The selected file did not produce any audio samples.");
+    }
+    if (audioBuffer.byteLength % 4 !== 0) {
+      throw new Error("Decoded audio data has an unexpected length.");
     }
 
     const output = await getLocalTranscriptionSidecarManager().transcribe({
       model,
       preferGpu,
       deviceId,
-      samples: decoded.samples,
-      sampleRate: decoded.sampleRate,
+      samples: new Float32Array(audioBuffer),
+      sampleRate: 16_000,
       language: language === "auto" ? undefined : language,
       transcriptStyle,
       wordTimestamps: true,
     });
 
+    const elapsedMs = Math.max(1, Date.now() - startedAtMs);
     produceAppState((draft) => {
       draft.cohereTranscription.result = {
-        fileName: file.name,
+        fileName: media.fileName,
         text: output.text,
         words: output.words ?? [],
         model,
         inferenceDevice: output.inferenceDevice,
-        durationMs: output.durationMs,
+        mediaDurationMs: media.durationMs,
+        elapsedMs,
         language,
         transcriptStyle,
       };
@@ -187,6 +260,7 @@ export const transcribeCohereFile = async (file: File): Promise<void> => {
   } finally {
     produceAppState((draft) => {
       draft.cohereTranscription.transcribing = false;
+      draft.cohereTranscription.transcribeStartedAtMs = null;
     });
   }
 };

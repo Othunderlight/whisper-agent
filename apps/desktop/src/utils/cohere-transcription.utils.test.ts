@@ -4,7 +4,11 @@ import {
   buildMarkdownTranscript,
   buildSrt,
   buildTranscriptExportFileName,
+  calculateRealtimeMultiplier,
   formatDisplayTimestamp,
+  formatElapsedDuration,
+  formatMediaDuration,
+  formatRealtimeMultiplier,
   formatSrtTimestamp,
   groupTranscriptWords,
 } from "./cohere-transcription.utils";
@@ -76,5 +80,21 @@ describe("cohere transcription utils", () => {
       "My Audio.srt",
     );
     expect(buildTranscriptExportFileName(null, "md")).toBe("transcript.md");
+  });
+
+  it("formats media lengths and elapsed timers", () => {
+    expect(formatMediaDuration(120_000)).toBe("2:00");
+    expect(formatMediaDuration(3_723_000)).toBe("1:02:03");
+    expect(formatElapsedDuration(5_300)).toBe("0:05.3");
+    expect(formatElapsedDuration(62_500)).toBe("1:02.5");
+  });
+
+  it("calculates real-time speed ratios", () => {
+    const multiplier = calculateRealtimeMultiplier(120_000, 60_000);
+    expect(multiplier).toBe(2);
+    expect(formatRealtimeMultiplier(multiplier)).toBe("2.00×");
+    expect(calculateRealtimeMultiplier(0, 1000)).toBeNull();
+    expect(calculateRealtimeMultiplier(1000, 0)).toBeNull();
+    expect(formatRealtimeMultiplier(null)).toBe("");
   });
 });

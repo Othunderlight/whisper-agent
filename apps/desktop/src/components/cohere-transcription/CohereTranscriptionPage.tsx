@@ -12,18 +12,20 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import { ChangeEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   clearCohereTranscriptionError,
   exportCohereTranscript,
+  pickCohereMediaFile,
   refreshCohereModels,
-  resetCohereTranscriptionResult,
+  selectCohereMediaFile,
   setCohereLanguage,
   setCohereModel,
   setCohereTranscriptStyle,
   setCohereWordsPerCue,
-  transcribeCohereFile,
+  transcribeCohereMedia,
 } from "../../actions/cohere-transcription.actions";
 import { useAsyncEffect } from "../../hooks/async.hooks";
 import { useAppStore } from "../../store";
@@ -31,11 +33,15 @@ import {
   COHERE_LANGUAGE_OPTIONS,
   COHERE_WORDS_PER_CUE_OPTIONS,
   type CohereTranscriptStyle,
+  calculateRealtimeMultiplier,
   formatCohereModelLabel,
   formatDisplayTimestamp,
+  formatElapsedDuration,
+  formatMediaDuration,
+  formatRealtimeMultiplier,
   groupTranscriptWords,
 } from "../../utils/cohere-transcription.utils";
-import { formatDuration, formatSize } from "../../utils/format.utils";
+import { formatSize } from "../../utils/format.utils";
 import {
   LOCAL_COHERE_MODELS,
   type LocalCohereModel,
@@ -52,12 +58,63 @@ const SectionHeader = ({ children }: { children: React.ReactNode }) => (
 export default function CohereTranscriptionPage() {
   const intl = useIntl();
   const state = useAppStore((store) => store.cohereTranscription);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [elapsedMs, setElapsedMs] = useState(0);
 
   useAsyncEffect(async () => {
     await refreshCohereModels({ showErrors: true });
   }, []);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (event.payload.type === "enter" || event.payload.type === "over") {
+          setIsDragging(true);
+          return;
+        }
+        if (event.payload.type === "leave") {
+          setIsDragging(false);
+          return;
+        }
+        if (event.payload.type === "drop") {
+          setIsDragging(false);
+          const path = event.payload.paths[0];
+          if (path) {
+            void selectCohereMediaFile(path);
+          }
+        }
+      })
+      .then((cleanup) => {
+        if (cancelled) {
+          cleanup();
+        } else {
+          unlisten = cleanup;
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    const startedAtMs = state.transcribeStartedAtMs;
+    if (!state.transcribing || startedAtMs === null) {
+      setElapsedMs(0);
+      return;
+    }
+
+    const updateElapsed = () => {
+      setElapsedMs(Date.now() - startedAtMs);
+    };
+    updateElapsed();
+    const intervalId = window.setInterval(updateElapsed, 100);
+    return () => window.clearInterval(intervalId);
+  }, [state.transcribing, state.transcribeStartedAtMs]);
 
   const selectableModels = useMemo(
     () =>
@@ -68,6 +125,7 @@ export default function CohereTranscriptionPage() {
     [state.modelStatuses],
   );
   const result = state.result;
+  const selectedMedia = state.selectedMedia;
   const cues = useMemo(
     () =>
       result
@@ -75,24 +133,21 @@ export default function CohereTranscriptionPage() {
         : [],
     [result, state.wordsPerCue],
   );
-
-  const handleChooseFile = () => {
-    fileInputRef.current?.click();
-  };
-
-  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const nextFile = event.target.files?.[0] ?? null;
-    setFile(nextFile);
-    resetCohereTranscriptionResult();
-    event.target.value = "";
-  };
+  const realtimeRatioLabel = result
+    ? formatRealtimeMultiplier(
+        calculateRealtimeMultiplier(result.mediaDurationMs, result.elapsedMs),
+      )
+    : "";
 
   const handleModelChange = (value: string) => {
     setCohereModel(value as LocalCohereModel);
   };
 
   const canTranscribe = Boolean(
-    file && state.selectedModel && !state.transcribing,
+    selectedMedia &&
+    state.selectedModel &&
+    !state.transcribing &&
+    !state.mediaLoading,
   );
 
   return (
@@ -101,7 +156,7 @@ export default function CohereTranscriptionPage() {
         <FormattedMessage defaultMessage="Timestamped Transcription" />
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        <FormattedMessage defaultMessage="Upload an audio file and transcribe it with Cohere Transcribe 2.0 word-level timestamps." />
+        <FormattedMessage defaultMessage="Upload or drop an audio or video file and transcribe it with Cohere Transcribe 2.0 word-level timestamps." />
       </Typography>
 
       {state.error ? (
@@ -162,33 +217,55 @@ export default function CohereTranscriptionPage() {
       )}
 
       <SectionHeader>
-        <FormattedMessage defaultMessage="Audio file" />
+        <FormattedMessage defaultMessage="Audio or video file" />
       </SectionHeader>
-      <Stack spacing={1} alignItems="flex-start">
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg"
-          hidden
-          onChange={handleFileChange}
-        />
+      <Box
+        sx={{
+          border: "1px dashed",
+          borderColor: isDragging ? "primary.main" : "divider",
+          borderRadius: 1,
+          p: 2,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: 1,
+          bgcolor: isDragging ? "action.hover" : "transparent",
+          transition: "border-color 150ms ease, background-color 150ms ease",
+        }}
+      >
+        <Typography variant="body2" color="text.secondary">
+          <FormattedMessage defaultMessage="Drag and drop an audio or video file here" />
+        </Typography>
         <Button
           variant="outlined"
-          disabled={state.transcribing}
-          onClick={handleChooseFile}
+          disabled={state.transcribing || state.mediaLoading}
+          onClick={() => void pickCohereMediaFile()}
         >
-          <FormattedMessage defaultMessage="Choose audio file" />
+          {state.mediaLoading ? (
+            <FormattedMessage defaultMessage="Reading file…" />
+          ) : (
+            <FormattedMessage defaultMessage="Choose audio or video" />
+          )}
         </Button>
-        {file ? (
-          <Typography variant="body2" color="text.secondary">
-            {file.name} · {formatSize(file.size)}
+        {selectedMedia ? (
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            sx={{ textAlign: "center" }}
+          >
+            {selectedMedia.fileName} · {formatSize(selectedMedia.sizeBytes)} ·{" "}
+            {formatMediaDuration(selectedMedia.durationMs)}
           </Typography>
         ) : (
-          <Typography variant="body2" color="text.secondary">
-            <FormattedMessage defaultMessage="Choose a WAV, MP3, M4A, FLAC, or OGG audio file." />
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ textAlign: "center" }}
+          >
+            <FormattedMessage defaultMessage="Supports WAV, MP3, M4A, FLAC, OGG, MP4, MOV, MKV, and WEBM files." />
           </Typography>
         )}
-      </Stack>
+      </Box>
 
       <SectionHeader>
         <FormattedMessage defaultMessage="Settings" />
@@ -273,7 +350,7 @@ export default function CohereTranscriptionPage() {
         </FormControl>
       </Stack>
 
-      <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 3 }}>
+      <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mt: 3 }}>
         <Button
           variant="contained"
           disabled={!canTranscribe}
@@ -282,7 +359,7 @@ export default function CohereTranscriptionPage() {
               <CircularProgress size={16} color="inherit" />
             ) : undefined
           }
-          onClick={() => file && void transcribeCohereFile(file)}
+          onClick={() => void transcribeCohereMedia()}
         >
           {state.transcribing ? (
             <FormattedMessage defaultMessage="Transcribing…" />
@@ -290,6 +367,27 @@ export default function CohereTranscriptionPage() {
             <FormattedMessage defaultMessage="Transcribe" />
           )}
         </Button>
+        {state.transcribing ? (
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            sx={{ fontFamily: "monospace" }}
+          >
+            {intl.formatMessage(
+              { defaultMessage: "Elapsed {elapsed}" },
+              { elapsed: formatElapsedDuration(elapsedMs) },
+            )}
+          </Typography>
+        ) : result ? (
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            sx={{ fontFamily: "monospace" }}
+          >
+            {formatElapsedDuration(result.elapsedMs)}
+            {realtimeRatioLabel ? ` · ${realtimeRatioLabel} real-time` : ""}
+          </Typography>
+        ) : null}
       </Stack>
 
       {result ? (
@@ -316,12 +414,18 @@ export default function CohereTranscriptionPage() {
                 · {result.inferenceDevice}
               </Typography>
               <Typography variant="caption" color="text.secondary">
-                · {formatDuration(result.durationMs)}
+                · {formatMediaDuration(result.mediaDurationMs)} source ·{" "}
+                {formatElapsedDuration(result.elapsedMs)}
+                {realtimeRatioLabel ? ` · ${realtimeRatioLabel} real-time` : ""}
               </Typography>
             </Stack>
 
             <Paper variant="outlined" sx={{ p: 2 }}>
-              <Typography variant="body2" sx={{ whiteSpace: "pre-wrap" }}>
+              <Typography
+                dir="auto"
+                variant="body2"
+                sx={{ whiteSpace: "pre-wrap" }}
+              >
                 {result.text.trim() || "No speech detected."}
               </Typography>
             </Paper>
@@ -368,7 +472,9 @@ export default function CohereTranscriptionPage() {
                         {formatDisplayTimestamp(cue.startMs)} →{" "}
                         {formatDisplayTimestamp(cue.endMs)}
                       </Typography>
-                      <Typography variant="body2">{cue.text}</Typography>
+                      <Typography dir="auto" variant="body2">
+                        {cue.text}
+                      </Typography>
                     </Stack>
                   ))}
                 </Box>
