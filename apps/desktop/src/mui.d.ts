@@ -14,6 +14,9 @@ declare module "@mui/material/styles" {
     blueActive: string;
     onBlue: string;
 
+    border: string;
+    borderMuted: string;
+
     level0: string;
     level1: string;
     level2: string;
@@ -27,6 +30,9 @@ declare module "@mui/material/styles" {
     blueHover?: string;
     blueActive?: string;
     onBlue?: string;
+
+    border?: string;
+    borderMuted?: string;
 
     level0?: string;
     level1?: string;

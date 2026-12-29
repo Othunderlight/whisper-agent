@@ -20,6 +20,9 @@ export const theme = createTheme({
         blueActive: "#166bbf",
         onBlue: "#FFFFFF",
 
+        border: "#d0d7de",
+        borderMuted: "#d8dee4b3",
+
         level0: "#FFFFFF",
         level1: "#F5F5F5",
         level2: "#E0E0E0",
@@ -28,21 +31,30 @@ export const theme = createTheme({
     },
     dark: {
       palette: {
-        primary: { main: "#F5F1E6", light: "#D9D3C5", contrastText: "#10141C" },
-        secondary: { main: "#A3ABB9" },
+        primary: { main: "#f0f6fc", light: "#d1d9e0", contrastText: "#0d1117" },
+        secondary: { main: "#9198a1" },
+        text: { primary: "#f0f6fc", secondary: "#9198a1" },
+        divider: "#3d444d",
+        error: { main: "#f85149" },
+        warning: { main: "#d29922" },
+        success: { main: "#58a6ff" },
+        info: { main: "#4493f8" },
 
-        goldFg: "#FFD700",
-        goldBg: "rgba(255, 215, 0, 0.2)",
-        shadow: "rgba(0, 0, 0, 0.55)",
-        blue: "#3198ffff",
-        blueHover: "#2787e6ff",
-        blueActive: "#1f76cc",
-        onBlue: "#FFFFFF",
+        goldFg: "#d29922",
+        goldBg: "#bb800926",
+        shadow: "rgba(1, 4, 9, 0.8)",
+        blue: "#1f6feb",
+        blueHover: "#2a7aef",
+        blueActive: "#3685f3",
+        onBlue: "#ffffff",
 
-        level0: "#10141C",
-        level1: "#1A202B",
-        level2: "#252C38",
-        level3: "#333B4A",
+        border: "#3d444d",
+        borderMuted: "#3d444db3",
+
+        level0: "#0d1117",
+        level1: "#151b23",
+        level2: "#212830",
+        level3: "#2a313c",
       },
     },
   },
@@ -94,6 +106,7 @@ export const theme = createTheme({
       styleOverrides: {
         paper: ({ theme }) => ({
           backgroundColor: theme.vars.palette.level0,
+          border: `1px solid ${theme.vars.palette.borderMuted}`,
         }),
       },
     },
@@ -179,6 +192,7 @@ export const theme = createTheme({
       styleOverrides: {
         paper: ({ theme }) => ({
           backgroundColor: theme.vars.palette.level1,
+          border: `1px solid ${theme.vars.palette.borderMuted}`,
           boxShadow: `0px 8px 16px ${theme.vars?.palette.shadow}`,
         }),
       },
@@ -273,7 +287,7 @@ export const theme = createTheme({
       styleOverrides: {
         outlined: ({ theme }) => ({
           backgroundColor: theme.vars.palette.level0,
-          border: `1px solid ${theme.vars.palette.primary}`,
+          border: `1px solid ${theme.vars.palette.border}`,
         }),
       },
       variants: [
