@@ -39,11 +39,20 @@ type SidecarDownloadSnapshot = {
   error: string | null;
 };
 
+export type LocalSidecarWord = {
+  text: string;
+  startMs: number;
+  endMs: number;
+};
+
+export type LocalSidecarTranscriptStyle = "clean" | "verbatim";
+
 type SidecarTranscriptionResponse = {
   text: string;
   model: LocalTranscriptionModel;
   inferenceDevice: string;
   durationMs: number;
+  words?: LocalSidecarWord[];
 };
 
 type SidecarCreateTranscriptionSessionResponse = {
@@ -80,6 +89,8 @@ export type LocalSidecarTranscribeInput = {
   sampleRate: number;
   language?: string;
   initialPrompt?: string;
+  transcriptStyle?: LocalSidecarTranscriptStyle;
+  wordTimestamps?: boolean;
   preferGpu: boolean;
   deviceId?: string;
 };
@@ -95,6 +106,7 @@ export type LocalSidecarTranscribeOutput = {
   inferenceDevice: string;
   durationMs: number;
   mode: SidecarMode;
+  words?: LocalSidecarWord[];
 };
 
 export type LocalSidecarStreamingSession = {
@@ -377,6 +389,7 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
             inferenceDevice: result.inferenceDevice,
             durationMs: result.durationMs,
             mode: this.mode,
+            words: result.words,
           };
         })();
 
@@ -438,6 +451,8 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
     language?: string;
     initialPrompt?: string;
     deviceId?: string;
+    transcriptStyle?: LocalSidecarTranscriptStyle;
+    wordTimestamps?: boolean;
   } {
     const normalizedDeviceId = input.deviceId?.trim().toLowerCase();
     const deviceId =
@@ -455,6 +470,8 @@ export class LocalTranscriptionSidecar extends BaseSidecar {
       language: input.language === "auto" ? undefined : input.language,
       initialPrompt: input.initialPrompt,
       deviceId,
+      transcriptStyle: input.transcriptStyle,
+      wordTimestamps: input.wordTimestamps || undefined,
     };
   }
 

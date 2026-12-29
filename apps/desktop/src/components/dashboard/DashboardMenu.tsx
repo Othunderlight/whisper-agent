@@ -7,6 +7,7 @@ import {
   HomeOutlined,
   PaletteOutlined,
   SettingsOutlined,
+  SubtitlesOutlined,
   TrackChangesOutlined,
 } from "@mui/icons-material";
 import { Box, List, Stack } from "@mui/material";
@@ -93,6 +94,11 @@ export const DashboardMenu = ({ onChoose }: DashboardMenuProps) => {
         label: <FormattedMessage defaultMessage="Styles" />,
         path: "/dashboard/styling",
         icon: <PaletteOutlined />,
+      },
+      {
+        label: <FormattedMessage defaultMessage="Timestamps" />,
+        path: "/dashboard/timestamps",
+        icon: <SubtitlesOutlined />,
       },
       {
         label: <FormattedMessage defaultMessage="Background Remover" />,

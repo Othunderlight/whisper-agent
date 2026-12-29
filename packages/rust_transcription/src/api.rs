@@ -14,7 +14,7 @@ use crate::downloads::DownloadTarget;
 use crate::errors::ApiError;
 use crate::models::LocalModel;
 use crate::state::AppState;
-use crate::transcription::{ComputeDevice, TranscriptionInput};
+use crate::transcription::{ComputeDevice, TranscriptionInput, TranscriptionWord};
 
 pub fn create_router(state: AppState) -> Router {
     Router::new()
@@ -204,6 +204,9 @@ struct TranscribeRequest {
     language: Option<String>,
     initial_prompt: Option<String>,
     device_id: Option<String>,
+    transcript_style: Option<String>,
+    #[serde(default)]
+    word_timestamps: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -214,6 +217,9 @@ struct CreateTranscriptionSessionRequest {
     language: Option<String>,
     initial_prompt: Option<String>,
     device_id: Option<String>,
+    transcript_style: Option<String>,
+    #[serde(default)]
+    word_timestamps: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -247,6 +253,8 @@ struct TranscribeResponse {
     model: LocalModel,
     inference_device: String,
     duration_ms: u128,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    words: Vec<TranscriptionWord>,
 }
 
 async fn transcribe(
@@ -265,6 +273,8 @@ async fn transcribe(
         request.language,
         request.initial_prompt,
         request.device_id,
+        request.transcript_style,
+        request.word_timestamps,
     )
     .await?;
 
@@ -273,6 +283,7 @@ async fn transcribe(
         model: request.model,
         inference_device: output.inference_device,
         duration_ms: started.elapsed().as_millis(),
+        words: output.words,
     }))
 }
 
@@ -291,6 +302,8 @@ async fn create_transcription_session(
                 language: request.language,
                 initial_prompt: request.initial_prompt,
                 device_id: request.device_id,
+                transcript_style: request.transcript_style,
+                word_timestamps: request.word_timestamps,
             },
         )
         .await;
@@ -351,6 +364,8 @@ async fn finalize_transcription_session(
         session.language,
         session.initial_prompt,
         session.device_id,
+        session.transcript_style,
+        session.word_timestamps,
     )
     .await?;
 
@@ -359,6 +374,7 @@ async fn finalize_transcription_session(
         model: session.model,
         inference_device: output.inference_device,
         duration_ms: started.elapsed().as_millis(),
+        words: output.words,
     }))
 }
 
@@ -459,6 +475,8 @@ async fn run_transcription_request(
     language: Option<String>,
     initial_prompt: Option<String>,
     device_id: Option<String>,
+    transcript_style: Option<String>,
+    word_timestamps: bool,
 ) -> Result<crate::transcription::TranscriptionOutput, ApiError> {
     state
         .transcriber
@@ -470,6 +488,8 @@ async fn run_transcription_request(
             language,
             initial_prompt,
             device_id,
+            transcript_style,
+            word_timestamps,
         })
         .await
         .map_err(|error| map_transcription_error(model, error))
@@ -617,6 +637,8 @@ fn map_transcription_error(model: LocalModel, error: String) -> ApiError {
         || lower.contains("language")
         || lower.contains("prompt")
         || lower.contains("session")
+        || lower.contains("transcript style")
+        || lower.contains("timestamps")
     {
         ApiError::bad_request("invalid_transcription_request", error)
     } else if lower.contains("device") {

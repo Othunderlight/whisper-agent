@@ -1,5 +1,5 @@
 use std::convert::TryInto;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -1602,6 +1602,48 @@ fn background_remover_output_dir(app: &AppHandle) -> Result<PathBuf, String> {
 
 fn path_to_string(path: &std::path::Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+#[tauri::command]
+pub async fn save_text_file(
+    suggested_name: String,
+    contents: String,
+) -> Result<Option<String>, String> {
+    let file_name = suggested_name.trim();
+    let file_name = if file_name.is_empty() {
+        "transcript.txt"
+    } else {
+        file_name
+    };
+    let extension = Path::new(file_name)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("txt");
+    let filter_name = match extension.to_ascii_lowercase().as_str() {
+        "srt" => "SRT Subtitles",
+        "md" | "markdown" => "Markdown",
+        _ => "Text",
+    };
+
+    let file = rfd::AsyncFileDialog::new()
+        .set_file_name(file_name)
+        .add_filter(filter_name, &[extension])
+        .save_file()
+        .await;
+    let Some(handle) = file else {
+        return Ok(None);
+    };
+    let destination = handle.path().to_path_buf();
+    let destination_label = path_to_string(&destination);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::write(&destination, contents.as_bytes())
+            .map_err(|err| format!("Failed to write file: {err}"))
+    })
+    .await
+    .map_err(|err| format!("Failed to save text file: {err}"))??;
+
+    Ok(Some(destination_label))
 }
 
 #[tauri::command]

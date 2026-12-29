@@ -23,12 +23,23 @@ pub struct TranscriptionInput {
     pub language: Option<String>,
     pub initial_prompt: Option<String>,
     pub device_id: Option<String>,
+    pub transcript_style: Option<String>,
+    pub word_timestamps: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionWord {
+    pub text: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
 }
 
 #[derive(Debug, Clone)]
 pub struct TranscriptionOutput {
     pub text: String,
     pub inference_device: String,
+    pub words: Vec<TranscriptionWord>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -133,10 +144,16 @@ impl TranscriptionEngine {
         let transcript = session
             .run(&processed, &options)
             .map_err(|err| format!("failed to run inference: {err}"))?;
+        let words = if input.word_timestamps {
+            map_transcript_words(&transcript)
+        } else {
+            Vec::new()
+        };
 
         Ok(TranscriptionOutput {
             text: transcript.text.trim().to_string(),
             inference_device: device.name.clone(),
+            words,
         })
     }
 
@@ -175,6 +192,7 @@ impl TranscriptionEngine {
         Ok(TranscriptionOutput {
             text: transcript.trim().to_string(),
             inference_device: "CPU".to_string(),
+            words: Vec::new(),
         })
     }
 
@@ -395,6 +413,16 @@ impl TranscriptionEngine {
 
 fn build_run_options(input: &TranscriptionInput) -> Result<RunOptions, String> {
     let language = requested_language(input.language.as_deref());
+    let transcript_style = resolve_transcript_style(input.transcript_style.as_deref())?;
+    let is_cohere = matches!(input.model, LocalModel::Cohere(_));
+
+    if !is_cohere && (transcript_style.is_some() || input.word_timestamps) {
+        return Err(
+            "transcript style and word timestamps are only supported for Cohere Transcribe models"
+                .to_string(),
+        );
+    }
+
     let mut options = RunOptions {
         task: Task::Transcribe,
         timestamps: TimestampKind::None,
@@ -405,8 +433,13 @@ fn build_run_options(input: &TranscriptionInput) -> Result<RunOptions, String> {
 
     match input.model {
         LocalModel::Cohere(_) => {
-            options.transcript_style = TranscriptStyle::Clean;
+            options.transcript_style = transcript_style.unwrap_or(TranscriptStyle::Clean);
             options.language = resolve_cohere_language(language.as_deref())?;
+            options.timestamps = if input.word_timestamps {
+                TimestampKind::Word
+            } else {
+                TimestampKind::None
+            };
         }
         LocalModel::Whisper(_) => {
             if let Some(prompt) = sanitize_prompt(input.initial_prompt.as_deref()) {
@@ -422,6 +455,40 @@ fn build_run_options(input: &TranscriptionInput) -> Result<RunOptions, String> {
     }
 
     Ok(options)
+}
+
+fn resolve_transcript_style(value: Option<&str>) -> Result<Option<TranscriptStyle>, String> {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+
+    match value.to_ascii_lowercase().as_str() {
+        "clean" => Ok(Some(TranscriptStyle::Clean)),
+        "verbatim" | "verbose" => Ok(Some(TranscriptStyle::Verbatim)),
+        other => Err(format!(
+            "unsupported transcript style '{other}'; supported styles: clean, verbatim"
+        )),
+    }
+}
+
+fn map_transcript_words(transcript: &transcribe_cpp::Transcript) -> Vec<TranscriptionWord> {
+    transcript
+        .words
+        .iter()
+        .filter_map(|word| {
+            let text = word.text.trim();
+            if text.is_empty() {
+                return None;
+            }
+
+            let start_ms = word.t0_ms.max(0);
+            Some(TranscriptionWord {
+                text: text.to_string(),
+                start_ms,
+                end_ms: word.t1_ms.max(start_ms),
+            })
+        })
+        .collect()
 }
 
 fn requested_language(value: Option<&str>) -> Option<String> {
@@ -544,6 +611,8 @@ mod tests {
             language: Some("en".to_string()),
             initial_prompt: Some("Glossary".to_string()),
             device_id: None,
+            transcript_style: None,
+            word_timestamps: false,
         }
     }
 
@@ -560,6 +629,37 @@ mod tests {
         );
         assert_eq!(options.language.as_deref(), Some("en"));
         assert!(options.family.is_none());
+        assert_eq!(
+            options.timestamps,
+            transcribe_cpp::TimestampKind::None
+        );
+    }
+
+    #[test]
+    fn cohere_run_options_support_verbatim_and_word_timestamps() {
+        let mut input = test_input(LocalModel::Cohere(CohereModel::new(
+            CohereModelSize::Nano,
+            CohereQuantization::Q4KM,
+        )));
+        input.transcript_style = Some("verbatim".to_string());
+        input.word_timestamps = true;
+        let options = build_run_options(&input).expect("options should build");
+        assert_eq!(
+            options.transcript_style,
+            transcribe_cpp::TranscriptStyle::Verbatim
+        );
+        assert_eq!(options.timestamps, transcribe_cpp::TimestampKind::Word);
+    }
+
+    #[test]
+    fn non_cohere_rejects_style_and_timestamps() {
+        let mut input = test_input(LocalModel::Whisper(crate::models::WhisperModel::Tiny));
+        input.transcript_style = Some("clean".to_string());
+        assert!(build_run_options(&input).is_err());
+
+        input.transcript_style = None;
+        input.word_timestamps = true;
+        assert!(build_run_options(&input).is_err());
     }
 
     #[test]

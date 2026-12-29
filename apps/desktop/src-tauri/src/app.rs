@@ -298,6 +298,7 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
             crate::commands::sidecar_spawn,
             crate::commands::sidecar_write,
             crate::commands::sidecar_kill,
+            crate::commands::save_text_file,
             crate::commands::background_remover_pick_image,
             crate::commands::background_remover_pick_video,
             crate::commands::background_remover_create_output,

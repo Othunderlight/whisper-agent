@@ -13,6 +13,8 @@ pub struct BufferedTranscriptionSession {
     pub language: Option<String>,
     pub initial_prompt: Option<String>,
     pub device_id: Option<String>,
+    pub transcript_style: Option<String>,
+    pub word_timestamps: bool,
     pub samples: Vec<f32>,
 }
 
@@ -23,6 +25,8 @@ pub struct BufferedTranscriptionSessionInput {
     pub language: Option<String>,
     pub initial_prompt: Option<String>,
     pub device_id: Option<String>,
+    pub transcript_style: Option<String>,
+    pub word_timestamps: bool,
 }
 
 #[derive(Default)]
@@ -44,6 +48,8 @@ impl TranscriptionSessionRegistry {
             language: input.language,
             initial_prompt: input.initial_prompt,
             device_id: input.device_id,
+            transcript_style: input.transcript_style,
+            word_timestamps: input.word_timestamps,
             samples: Vec::new(),
         };
 

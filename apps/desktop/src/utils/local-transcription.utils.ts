@@ -78,6 +78,9 @@ export const isTinyAsrModel = (
   model: LocalTranscriptionModel,
 ): model is LocalTinyAsrModel => model.startsWith("tinyasr-");
 
+export const isCohereModel = (model: string): model is LocalCohereModel =>
+  (LOCAL_COHERE_MODELS as readonly string[]).includes(model);
+
 export const normalizeLocalWhisperModel = (
   value: string | null | undefined,
 ): LocalTranscriptionModel => {

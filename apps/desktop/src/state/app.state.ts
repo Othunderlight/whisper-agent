@@ -36,6 +36,10 @@ import {
   type BackgroundRemoverState,
 } from "./background-remover.state";
 import { ChatState, INITIAL_CHAT_STATE } from "./chat.state";
+import {
+  type CohereTranscriptionState,
+  INITIAL_COHERE_TRANSCRIPTION_STATE,
+} from "./cohere-transcription.state";
 import { DictionaryState, INITIAL_DICTIONARY_STATE } from "./dictionary.state";
 import { FocusState, INITIAL_FOCUS_STATE } from "./focus.state";
 import { INITIAL_LOCAL_STATE, LocalState } from "./local.state";
@@ -131,6 +135,7 @@ export type AppState = {
 
   local: LocalState;
   backgroundRemover: BackgroundRemoverState;
+  cohereTranscription: CohereTranscriptionState;
   onboarding: OnboardingState;
   transcriptions: TranscriptionsState;
   focus: FocusState;
@@ -214,6 +219,7 @@ export const INITIAL_APP_STATE: AppState = {
   assistantInputMode: "voice",
   local: INITIAL_LOCAL_STATE,
   backgroundRemover: INITIAL_BACKGROUND_REMOVER_STATE,
+  cohereTranscription: INITIAL_COHERE_TRANSCRIPTION_STATE,
   chat: INITIAL_CHAT_STATE,
   onboarding: INITIAL_ONBOARDING_STATE,
   transcriptions: INITIAL_TRANSCRIPTIONS_STATE,

@@ -3,6 +3,7 @@ import AppsPage from "./components/apps/AppsPage.tsx";
 import AssistantChatsPage from "./components/assistant/AssistantChatsPage.tsx";
 import AssistantSettingsPage from "./components/assistant/AssistantSettingsPage.tsx";
 import BackgroundRemoverPage from "./components/background-remover/BackgroundRemoverPage.tsx";
+import CohereTranscriptionPage from "./components/cohere-transcription/CohereTranscriptionPage.tsx";
 import { PageLayout } from "./components/common/PageLayout.tsx";
 import DashboardPage from "./components/dashboard/DashboardPage.tsx";
 import DictionaryPage from "./components/dictionary/DictionaryPage.tsx";
@@ -81,6 +82,10 @@ export const browserRouter = createBrowserRouter([
               {
                 path: "styling",
                 element: <StylingPage />,
+              },
+              {
+                path: "timestamps",
+                element: <CohereTranscriptionPage />,
               },
               {
                 path: "chats",

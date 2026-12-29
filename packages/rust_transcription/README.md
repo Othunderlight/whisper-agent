@@ -156,11 +156,13 @@ Request:
   "sampleRate": 16000,
   "language": "en",
   "initialPrompt": "Glossary: Ryōiki Tenkai",
-  "deviceId": "cpu:0"
+  "deviceId": "cpu:0",
+  "transcriptStyle": "clean",
+  "wordTimestamps": true
 }
 ```
 
-`deviceId` is optional. If omitted, the sidecar uses the first available device from `GET /v1/devices`.
+`deviceId` is optional. If omitted, the sidecar uses the first available device from `GET /v1/devices`. `transcriptStyle` (`clean` or `verbatim`) and `wordTimestamps` are supported for Cohere Transcribe 2.0 models only.
 
 Response:
 
@@ -169,9 +171,14 @@ Response:
   "text": "transcribed text",
   "model": "tiny",
   "inferenceDevice": "CPU",
-  "durationMs": 385
+  "durationMs": 385,
+  "words": [
+    { "text": "transcribed", "startMs": 120, "endMs": 480 }
+  ]
 }
 ```
+
+`words` is omitted when word timestamps were not requested.
 
 ### `POST /v1/transcriptions/sessions`
 
