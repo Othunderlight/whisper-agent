@@ -30,7 +30,7 @@ const tabSx = {
   },
   "&:hover:not(.Mui-selected)": {
     color: "text.primary",
-    bgcolor: "rgba(255,255,255,0.05)",
+    bgcolor: "action.hover",
   },
 };
 

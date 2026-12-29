@@ -1,8 +1,19 @@
 import {
   AccountCircleOutlined,
+  CheckOutlined,
+  ComputerOutlined,
+  DarkModeOutlined,
+  LightModeOutlined,
   RocketLaunchOutlined,
 } from "@mui/icons-material";
-import { Avatar, Box, Button, Stack, Typography } from "@mui/material";
+import {
+  Avatar,
+  Box,
+  Button,
+  Stack,
+  Typography,
+  useColorScheme,
+} from "@mui/material";
 import { getIdentifier } from "@tauri-apps/api/app";
 import { useMemo, useState } from "react";
 import { FormattedMessage } from "react-intl";
@@ -96,6 +107,25 @@ export const AppHeader = () => {
     identifierData.state === "success" &&
     identifierData.data.split(".").includes("gpu");
   const [gpuMigrationDialogOpen, setGpuMigrationDialogOpen] = useState(false);
+  const { mode, setMode } = useColorScheme();
+
+  const themeOptions = [
+    {
+      value: "system",
+      title: <FormattedMessage defaultMessage="System theme" />,
+      icon: <ComputerOutlined />,
+    },
+    {
+      value: "light",
+      title: <FormattedMessage defaultMessage="Light theme" />,
+      icon: <LightModeOutlined />,
+    },
+    {
+      value: "dark",
+      title: <FormattedMessage defaultMessage="Dark theme" />,
+      icon: <DarkModeOutlined />,
+    },
+  ] as const;
 
   const handleLogoClick = () => {
     nav("/");
@@ -113,6 +143,20 @@ export const AppHeader = () => {
       },
       leading: <AccountCircleOutlined />,
     },
+    { kind: "divider" },
+    ...themeOptions.map(
+      (option): MenuPopoverItem => ({
+        kind: "listItem",
+        title: option.title,
+        leading: option.icon,
+        trailing: mode === option.value ? <CheckOutlined /> : undefined,
+        onClick: ({ close }) => {
+          setMode(option.value);
+          close();
+        },
+      }),
+    ),
+    { kind: "divider" },
     ...maybeArrayElements<MenuPopoverItem>(!isPro, [
       {
         kind: "listItem",

@@ -36,6 +36,7 @@ export const SnackbarEmitter = () => {
   } else {
     backgroundColor = theme.palette.primary.main;
   }
+  const contentColor = theme.palette.getContrastText(backgroundColor);
 
   return (
     <Snackbar
@@ -44,7 +45,7 @@ export const SnackbarEmitter = () => {
       transitionDuration={snackbarTransitionDuration}
       autoHideDuration={snackbarDuration}
       onClose={handleClose}
-      message={<span style={{ color: "#fff" }}>{snackbarMessage}</span>}
+      message={<span style={{ color: contentColor }}>{snackbarMessage}</span>}
       anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
       action={
         <IconButton
@@ -53,7 +54,7 @@ export const SnackbarEmitter = () => {
           color="inherit"
           onClick={() => setOpen(false)}
         >
-          <CloseIcon fontSize="small" style={{ color: "#fff" }} />
+          <CloseIcon fontSize="small" style={{ color: contentColor }} />
         </IconButton>
       }
       slotProps={{

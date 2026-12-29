@@ -3,6 +3,7 @@ import { createTheme, type Shadows } from "@mui/material/styles";
 export const theme = createTheme({
   cssVariables: {
     cssVarPrefix: "app",
+    colorSchemeSelector: "data",
   },
 
   colorSchemes: {
@@ -27,21 +28,21 @@ export const theme = createTheme({
     },
     dark: {
       palette: {
-        primary: { main: "#FFFFFF", light: "#E0E0E0" },
-        secondary: { main: "#B3B3B3" },
+        primary: { main: "#F5F1E6", light: "#D9D3C5", contrastText: "#10141C" },
+        secondary: { main: "#A3ABB9" },
 
         goldFg: "#FFD700",
         goldBg: "rgba(255, 215, 0, 0.2)",
-        shadow: "rgba(0, 0, 0, 0.46)",
+        shadow: "rgba(0, 0, 0, 0.55)",
         blue: "#3198ffff",
         blueHover: "#2787e6ff",
         blueActive: "#1f76cc",
         onBlue: "#FFFFFF",
 
-        level0: "#121212",
-        level1: "#1C1C1C",
-        level2: "#2D2D2D",
-        level3: "#3E3E3E",
+        level0: "#10141C",
+        level1: "#1A202B",
+        level2: "#252C38",
+        level3: "#333B4A",
       },
     },
   },
