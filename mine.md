@@ -12,7 +12,8 @@ Install it with sudo dnf install ./apps/desktop/src-tauri/target/release/bundle/
 Quit the running app first. Local builds use the same version (`0.1.0-1`), so use `dnf reinstall` (or `rpm --replacepkgs`) instead of removing the package:
 
 ```bash
-sudo dnf reinstall ./apps/desktop/src-tauri/target/release/bundle/rpm/ryoiki-tenkai-0.1.0-1.x86_64.rpm
+sudo dnf reinstall --disablerepo="*" ./apps/desktop/src-tauri/target/release/bundle/rpm/ryoiki-tenkai-0.1.0-1.x86_64.rpm
+
 # or:
 sudo rpm -Uvh --replacepkgs ./apps/desktop/src-tauri/target/release/bundle/rpm/ryoiki-tenkai-0.1.0-1.x86_64.rpm
 ```
